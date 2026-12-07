@@ -1,0 +1,56 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Shield is a Linux-only Go tool that keeps SSH credentials in a local encrypted vault.
+
+## Commands
+
+```bash
+./build.sh                  # dev build: target/shldd (daemon) and target/cli (CLI)
+make release                # static amd64/arm64 tarballs + sha256sums.txt in target/dist/
+go vet ./...
+gofmt -l .
+go test ./...
+go test ./internal/migrations -run TestResetPreservesVaultAndKeyShareBackups -v   # single test
+```
+
+`setup-ssh.sh` starts a throwaway SSH server on port 2222 for trying `shield connect`. It needs podman and a `localhost/ssh-server:latest` image, which this repo does not provide.
+
+### Running the daemon locally
+
+The daemon (`shieldd`) must be running for almost every CLI command. Vault and snapshot paths follow `XDG_DATA_HOME`, the socket is `$XDG_RUNTIME_DIR/shield/shield.sock`, and the config is always `~/.config/shield/config.toml` (`XDG_CONFIG_HOME` is ignored).
+
+- A dev daemon removes and takes over the socket of an installed one (`shield.service`).
+- Changing the XDG paths isolates the vault file but **not** the Secret Service: every instance shares the `key-a` item. `shield setup --force` against a scratch vault replaces `key-a` and makes the real vault unopenable.
+
+## Architecture
+
+Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (daemon). They talk `net/rpc` over a Unix socket, and the daemon rejects peers with a different UID (`SO_PEERCRED`).
+
+An operation that touches vault data spans three places: request/reply types in `internal/api`, a method on `server.Session` in `internal/server/rpc.go` (registered as `VaultServer.<Method>`), and a cobra command in `internal/cli`. The exception is `shield verify`, which reads the vault file directly without the daemon.
+
+Handlers report expected failures through `Success`/`ErrorCode`/`ErrorMsg` in the reply. Handlers that read or write entries take `Session.mu` and call `requireUnlocked()`.
+
+Layering is ports and adapters: interfaces in `internal/core/ports.go`, implementations in `internal/adapters`, orchestration in `internal/services`. Raw-format access, backup and restore are optional interfaces (`SupportRawVault`, etc.) that `VaultService` type-asserts on the storage port.
+
+### Key management and vault format
+
+- The vault key is `HMAC-SHA256(key-a, Argon2id(PIN, salt))`. `key-a` is a random 32-byte share in the Secret Service (`adapters/partedKeyring.go`). This replaces the README's description of a master key held only in the OS keyring.
+- The daemon starts locked. `shield unlock` derives the key, which stays in memory with the decrypted vault until `shield lock` or the `unlock_cache_minutes` timer.
+- File layout: `SHLD` magic, 3-byte version, 16-byte salt (format 0.3+), 12-byte nonce, AES-GCM ciphertext of the JSON vault.
+
+`internal/migrations.Manager` owns setup, reset, unlock and upgrades. The current format is 0.4.0; 0.3.x was PIN-only; older and unversioned files use a legacy master key read through `adapters/keysystem_linux.go`. A format change needs updates to the `VaultFormat*` constants and `InspectVault` in `services/vault.go`, a migration path in `Manager.UnlockWithPIN`, and the compatibility handling in `internal/cli/setup.go`. Migration and reset must preserve the original file before overwriting it.
+
+The format version is independent of the app version (`internal/cli/root.go`, `Makefile`, `install.sh`) and of the `core.Shield*` constants written into snapshot headers.
+
+## Known gaps
+
+Check these before relying on the related behavior:
+
+- Snapshots are never written: `Session.backupWorker` is never started. `LocalFileBackup` also writes `snapshot_*` files while listing and rotation only match `shield_*`.
+- `shield verify` always reports bad permissions (`Mode().Type().Perm()` is always 0, and the CLI's `permissionsPass` starts as `false`).
+- Of the config file, only `unlock_cache_minutes`, `backup.max_keep` and `vault.storage_dir` (for `.init-state.json` only) are read.
+- `shield connect` runs `ssh-add -D` afterwards, removing every key in the user's agent.
+- The daemon binary is `shldd` in `Makefile`, `install.sh` and `shield.service`, but `shieldd` in the source directory, README and CLI messages.
+- `PKGBUILD` still targets 0.1.0 and a root-level `main` package.
