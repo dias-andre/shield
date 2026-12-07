@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package shield.v1;
+
+option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv1";
+
+// EntryService manages the SSH servers stored in the vault. It never returns
+// secrets; see CredentialService for that.
+service EntryService {
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+  rpc GetEntry(GetEntryRequest) returns (GetEntryResponse);
+  rpc CreateEntry(CreateEntryRequest) returns (CreateEntryResponse);
+  rpc RemoveEntry(RemoveEntryRequest) returns (RemoveEntryResponse);
+}
+
+enum AuthMethod {
+  AUTH_METHOD_UNSPECIFIED = 0;
+  AUTH_METHOD_NONE = 1;
+  AUTH_METHOD_KEY = 2;
+  AUTH_METHOD_PASSWORD = 3;
+}
+
+message Entry {
+  string name = 1;
+  string user = 2;
+  string host = 3;
+}
+
+message ListEntriesRequest {}
+
+message ListEntriesResponse {
+  repeated Entry entries = 1;
+}
+
+message GetEntryRequest {
+  string name = 1;
+}
+
+message GetEntryResponse {
+  Entry entry = 1;
+}
+
+message CreateEntryRequest {
+  Entry entry = 1;
+  AuthMethod auth_method = 2;
+  // Used only with AUTH_METHOD_KEY.
+  bytes private_key = 3;
+}
+
+message CreateEntryResponse {}
+
+message RemoveEntryRequest {
+  string name = 1;
+}
+
+message RemoveEntryResponse {}

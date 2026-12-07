@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dias-andre/shield/internal/api"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var showKeyCmd = &cobra.Command{
@@ -13,26 +15,20 @@ var showKeyCmd = &cobra.Command{
 	Short: "Get the raw server key",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if rpcErr := connectRPC(); rpcErr != nil {
-			return rpcErr
+		if err := connectDaemon(); err != nil {
+			return err
 		}
 
-		req := api.FetchKeyRequest{
-			EntryName: args[0],
-		}
-		reply := api.FetchKeyReply{}
-
-		if serverErr := globalClient.Call("VaultServer.FetchKey", &req, &reply); serverErr != nil {
-			return fmt.Errorf("unknown error: %w", serverErr)
-		}
-		if !reply.Success {
-			if reply.ErrorCode == 404 {
+		reply, err := globalClient.credentials.GetPrivateKey(cmd.Context(), &shieldv1.GetPrivateKeyRequest{Name: args[0]})
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
 				return fmt.Errorf("server '%s' not found", args[0])
 			}
-			return fmt.Errorf("unserialized error: %s", reply.ErrorMsg)
+			return err
 		}
+		defer clear(reply.PrivateKey)
 
-		if _, err := os.Stdout.Write(reply.PrivateKey); err != nil {
+		if _, err := os.Stdout.Write(reply.GetPrivateKey()); err != nil {
 			return fmt.Errorf("failed to write to stdout: %w", err)
 		}
 

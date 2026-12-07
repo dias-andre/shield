@@ -9,20 +9,34 @@
 package cli
 
 import (
+	"context"
 	"fmt"
-	"net/rpc"
 	"os"
 
 	"github.com/dias-andre/shield/internal/adapters"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/services"
 	"github.com/dias-andre/shield/internal/utils"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 var (
 	vaultSystem  services.VaultService
-	globalClient *rpc.Client
+	globalClient *daemonClient
 )
+
+// daemonClient groups the stubs sharing one connection to the daemon.
+type daemonClient struct {
+	conn        *grpc.ClientConn
+	health      shieldv1.HealthServiceClient
+	vault       shieldv1.VaultServiceClient
+	entries     shieldv1.EntryServiceClient
+	credentials shieldv1.CredentialServiceClient
+}
 
 var rootCmd = &cobra.Command{
 	Use:           "shield",
@@ -43,27 +57,63 @@ func init() {
 	vaultSystem = services.NewVaultService(encryptor, repo)
 }
 
-func connectRPC() error {
+// connectDaemon prepares the daemon client. The socket is only dialed on the
+// first call.
+func connectDaemon() error {
 	if globalClient != nil {
 		return nil
 	}
-	client, err := rpc.Dial("unix", utils.GetSocket())
+	// The socket is reachable only by its owner and the daemon checks the peer
+	// UID, so the transport needs no TLS.
+	conn, err := grpc.NewClient("unix:"+utils.GetSocket(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(readableErrors),
+	)
 	if err != nil {
-		return fmt.Errorf("failed to connect to shield daemon: %w (is shieldd running?)", err)
+		return fmt.Errorf("failed to connect to shield daemon: %w", err)
 	}
-	globalClient = client
+	globalClient = &daemonClient{
+		conn:        conn,
+		health:      shieldv1.NewHealthServiceClient(conn),
+		vault:       shieldv1.NewVaultServiceClient(conn),
+		entries:     shieldv1.NewEntryServiceClient(conn),
+		credentials: shieldv1.NewCredentialServiceClient(conn),
+	}
 	return nil
 }
 
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Printf("Error: %v\n", err)
-		if globalClient != nil {
-			_ = globalClient.Close()
-		}
-		os.Exit(1)
+// daemonError shows only the status message to the user while keeping the status
+// code available to status.Code.
+type daemonError struct{ status *status.Status }
+
+func (e daemonError) Error() string {
+	if e.status.Code() == codes.Unavailable {
+		return fmt.Sprintf("failed to connect to shield daemon: %s (is shieldd running?)", e.status.Message())
 	}
+	return e.status.Message()
+}
+
+func (e daemonError) GRPCStatus() *status.Status { return e.status }
+
+func readableErrors(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	if err := invoker(ctx, method, req, reply, cc, opts...); err != nil {
+		return daemonError{status.Convert(err)}
+	}
+	return nil
+}
+
+func closeDaemon() {
 	if globalClient != nil {
-		_ = globalClient.Close()
+		_ = globalClient.conn.Close()
+		globalClient = nil
+	}
+}
+
+func Execute() {
+	err := rootCmd.Execute()
+	closeDaemon()
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
 	}
 }

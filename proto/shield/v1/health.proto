@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package shield.v1;
+
+option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv1";
+
+// HealthService reports whether the daemon is reachable.
+service HealthService {
+  rpc Ping(PingRequest) returns (PingResponse);
+}
+
+message PingRequest {
+  uint32 number = 1;
+}
+
+message PingResponse {
+  // Twice the number sent in the request.
+  uint32 number = 1;
+}

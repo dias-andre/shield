@@ -9,10 +9,11 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/dias-andre/shield/internal/api"
-	"github.com/dias-andre/shield/internal/core"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var ErrNotPrivateKey = errors.New("the authentication method is not a private key")
@@ -22,34 +23,28 @@ var connectCmd = &cobra.Command{
 	Short: "Connect to a saved server",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if rpcErr := connectRPC(); rpcErr != nil {
-			return rpcErr
-		}
-		request := api.GetCredentialsRequest{
-			EntryName: args[0],
-		}
-		reply := api.GetCredentialsReply{}
-		if err := globalClient.Call("VaultServer.OpenConnection", &request, &reply); err != nil {
+		if err := connectDaemon(); err != nil {
 			return err
 		}
-		if !reply.Success {
-			if reply.ErrorCode == 404 {
+		reply, err := globalClient.credentials.GetCredentials(cmd.Context(), &shieldv1.GetCredentialsRequest{Name: args[0]})
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
 				return fmt.Errorf("server '%s' not found", args[0])
-			} else {
-				return errors.New(reply.ErrorMsg)
 			}
+			return err
 		}
+		defer clear(reply.PrivateKey)
 
 		// SSH CONNECTION
 		var command *exec.Cmd
 
-		host, port, netErr := net.SplitHostPort(reply.Entry.Host)
+		host, port, netErr := net.SplitHostPort(reply.GetEntry().GetHost())
 		if netErr != nil {
-			host = reply.Entry.Host
+			host = reply.GetEntry().GetHost()
 			port = "22"
 		}
 
-		if reply.AuthMethod == core.AuthMethodKey {
+		if reply.GetAuthMethod() == shieldv1.AuthMethod_AUTH_METHOD_KEY {
 			if len(reply.PrivateKey) <= 0 {
 				return errors.New("invalid private key")
 			}
@@ -59,13 +54,13 @@ var connectCmd = &cobra.Command{
 			defer wipeAgentKeys()
 		}
 
-		target := fmt.Sprintf("%s@%s", reply.Entry.User, host)
+		target := fmt.Sprintf("%s@%s", reply.GetEntry().GetUser(), host)
 		command = exec.Command("ssh", "-p", port, target)
 		command.Stdin = os.Stdin
 		command.Stdout = os.Stdout
 		command.Stderr = os.Stderr
 
-		fmt.Printf("Connecting to '%s'\n", reply.Entry.Name)
+		fmt.Printf("Connecting to '%s'\n", reply.GetEntry().GetName())
 		return command.Run()
 	},
 }

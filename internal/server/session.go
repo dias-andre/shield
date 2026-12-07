@@ -1,4 +1,4 @@
-// Package server implements the daemon-side RPC handlers.
+// Package server implements the daemon-side gRPC services.
 package server
 
 import (
@@ -13,6 +13,8 @@ import (
 	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/migrations"
 	"github.com/dias-andre/shield/internal/services"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type VaultState int
@@ -161,7 +163,7 @@ func (s *Session) LockVault() { s.lockVault() }
 
 func (s *Session) requireUnlocked() error {
 	if s.state != VaultStateUnlocked || s.vault == nil {
-		return fmt.Errorf("vault is locked; run `shield unlock`")
+		return status.Error(codes.FailedPrecondition, "vault is locked; run `shield unlock`")
 	}
 	return nil
 }

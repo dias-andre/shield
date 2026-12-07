@@ -4,9 +4,11 @@ import (
 	"fmt"
 
 	"github.com/AlecAivazis/survey/v2"
-	"github.com/dias-andre/shield/internal/api"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var forceRm bool
@@ -16,18 +18,14 @@ var rmCmd = &cobra.Command{
 	Short: "Remove server",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if rpcErr := connectRPC(); rpcErr != nil {
-			return rpcErr
-		}
-		request := api.GetServerEntryRequest{
-			Name: args[0],
-		}
-		reply := api.GetServerEntryReply{}
-		if err := globalClient.Call("VaultServer.GetServerEntry", &request, &reply); err != nil {
+		if err := connectDaemon(); err != nil {
 			return err
 		}
-		if !reply.Success {
-			return fmt.Errorf("server '%s' not found", args[0])
+		if _, err := globalClient.entries.GetEntry(cmd.Context(), &shieldv1.GetEntryRequest{Name: args[0]}); err != nil {
+			if status.Code(err) == codes.NotFound {
+				return fmt.Errorf("server '%s' not found", args[0])
+			}
+			return err
 		}
 
 		if !forceRm {
@@ -44,15 +42,8 @@ var rmCmd = &cobra.Command{
 				return nil
 			}
 		}
-		deleteReq := api.RemoveSSHEntryRequest{
-			Name: args[0],
-		}
-		deleteReply := api.RemoveSSHEntryReply{}
-		if deleteErr := globalClient.Call("VaultServer.RemoveEntry", &deleteReq, &deleteReply); deleteErr != nil {
-			return fmt.Errorf("failed to remove entry: %w", deleteErr)
-		}
-		if !deleteReply.Success {
-			return fmt.Errorf("failed to remove entry: %s", deleteReply.ErrorMsg)
+		if _, err := globalClient.entries.RemoveEntry(cmd.Context(), &shieldv1.RemoveEntryRequest{Name: args[0]}); err != nil {
+			return fmt.Errorf("failed to remove entry: %w", err)
 		}
 		color.Green("Server '%s' removed successfully!", args[0])
 

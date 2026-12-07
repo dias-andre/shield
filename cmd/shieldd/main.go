@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"net"
-	"net/rpc"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/dias-andre/shield/internal/adapters"
 	"github.com/dias-andre/shield/internal/config"
@@ -64,67 +62,47 @@ func getHostSession() *server.Session {
 	return host
 }
 
-func main() {
-	socketPath := utils.GetSocket()
-	if fsErr := os.MkdirAll(socketPath, 0o700); fsErr != nil {
-		slog.Error("failed to prepare socket", "path", socketPath, "err", fsErr)
-		os.Exit(1)
-	}
+// shutdownTimeout bounds how long in-flight calls, such as an unlock waiting on a
+// keyring prompt, may delay shutdown.
+const shutdownTimeout = 5 * time.Second
 
-	if _, err := os.Stat(socketPath); err == nil {
-		if err := os.Remove(socketPath); err != nil {
-			slog.Error("failed to remove stale socket file", "path", socketPath, "error", err)
-			os.Exit(1)
-		}
-		slog.Info("removed stale socket file", "path", socketPath)
-	}
+func main() {
 	host := getHostSession()
-	ctx := context.Background()
-	if err := host.Init(ctx); err != nil {
+	if err := host.Init(context.Background()); err != nil {
 		slog.Error("failed to initialize host", "error", err)
 		os.Exit(1)
 	}
 
-	if err := rpc.RegisterName("VaultServer", host); err != nil {
-		slog.Error("failed to register RPC host", "error", err)
-		os.Exit(1)
-	}
-	listener, err := net.Listen("unix", socketPath)
+	socketPath := utils.GetSocket()
+	listener, err := server.Listen(socketPath)
 	if err != nil {
 		slog.Error("failed to listen on socket", "path", socketPath, "error", err)
 		os.Exit(1)
 	}
-	if err := os.Chmod(socketPath, 0o600); err != nil {
-		slog.Error("failed to set socket permissions", "error", err)
-		os.Exit(1)
-	}
-	slog.Info("daemon started", "socket", socketPath)
-
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				if errors.Is(err, net.ErrClosed) {
-					return
-				}
-				slog.Error("failed to accept connection", "error", err)
-				continue
-			}
-			if !isAuthorized(conn) {
-				if err := conn.Close(); err != nil {
-					slog.Error("failed to close unauthorized connection", "error", err)
-				}
-				continue
-			}
-			go rpc.ServeConn(conn)
-		}
-	}()
+	grpcServer := server.NewGRPCServer(host)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- grpcServer.Serve(listener) }()
+	slog.Info("daemon started", "socket", socketPath)
+
+	select {
+	case err := <-serveErr:
+		slog.Error("gRPC server stopped", "error", err)
+		os.Exit(1)
+	case <-stop:
+	}
+
 	slog.Info("shutting down")
-	if err := listener.Close(); err != nil {
-		slog.Error("failed to close listener", "error", err)
+	done := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownTimeout):
+		grpcServer.Stop()
 	}
 }

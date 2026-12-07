@@ -6,6 +6,14 @@ LDFLAGS=-ldflags="-s -w"
 PLATFORMS=linux
 ARCHITECTURES=amd64 arm64
 
+PROTOC_GEN_GO_VERSION=v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION=v1.6.2
+TOOLS_DIR=$(CURDIR)/target/tools
+PROTO_FILES=$(shell find proto -name '*.proto')
+MODULE=github.com/dias-andre/shield
+
+.PHONY: release proto test
+
 release:
 	@echo "Cleaning build dir..."
 	rm -rf target/dist/
@@ -21,3 +29,15 @@ release:
 	done
 	@cd target/dist && sha256sum *.tar.gz > sha256sums.txt
 	@echo "BUILD OK."
+
+proto:
+	GOBIN=$(TOOLS_DIR) go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	GOBIN=$(TOOLS_DIR) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
+	rm -rf internal/gen
+	PATH="$(TOOLS_DIR):$$PATH" protoc -I proto \
+		--go_out=. --go_opt=module=$(MODULE) \
+		--go-grpc_out=. --go-grpc_opt=module=$(MODULE) \
+		$(PROTO_FILES)
+
+test:
+	go test -race ./...

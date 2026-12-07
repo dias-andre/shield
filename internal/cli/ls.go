@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/dias-andre/shield/internal/api"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/spf13/cobra"
 )
 
@@ -11,18 +11,16 @@ var lsCmd = &cobra.Command{
 	Use:   "ls",
 	Short: "List all servers in Vault",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		rpcErr := connectRPC()
-		if rpcErr != nil {
-			return rpcErr
+		if err := connectDaemon(); err != nil {
+			return err
 		}
-		fetchEntriesRequest := api.FetchEntriesReply{}
-		err := globalClient.Call("VaultServer.FetchEntries", new(api.EmptyRequest), &fetchEntriesRequest)
+		reply, err := globalClient.entries.ListEntries(cmd.Context(), &shieldv1.ListEntriesRequest{})
 		if err != nil {
 			return err
 		}
 		fmt.Println("NAME  USER  HOST")
 
-		for _, entry := range fetchEntriesRequest.Entries {
+		for _, entry := range reply.GetEntries() {
 			fmt.Printf("%s  %s  %s\n", entry.Name, entry.User, entry.Host)
 		}
 

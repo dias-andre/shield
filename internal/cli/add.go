@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/briandowns/spinner"
-	"github.com/dias-andre/shield/internal/api"
 	"github.com/dias-andre/shield/internal/core"
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/utils"
 
 	"github.com/AlecAivazis/survey/v2"
@@ -26,9 +26,8 @@ var addServer = &cobra.Command{
 	Short: "Add a new SSH server to Vault",
 	// Args: cobra.ExactArgs(3),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		rpcErr := connectRPC()
-		if rpcErr != nil {
-			return rpcErr
+		if err := connectDaemon(); err != nil {
+			return err
 		}
 		var name, user, host, auth, authMethod string
 
@@ -115,15 +114,12 @@ var addServer = &cobra.Command{
 		sp.Start()
 		defer sp.Stop()
 
-		request := api.CreateSSHEntryRequest{
-			Name:     name,
-			User:     user,
-			Host:     host,
-			AuthType: core.AuthMethod(authMethod),
+		request := &shieldv1.CreateEntryRequest{
+			Entry:      &shieldv1.Entry{Name: name, User: user, Host: host},
+			AuthMethod: shieldv1.AuthMethod_AUTH_METHOD_NONE,
 		}
-		reply := api.CreateSSHEntryReply{}
 
-		if request.AuthType == core.AuthMethodKey {
+		if core.AuthMethod(authMethod) == core.AuthMethodKey {
 			expandedPath, err := resolvePath(auth)
 			if err != nil {
 				return fmt.Errorf("failed to resolve key path: %w", err)
@@ -136,16 +132,12 @@ var addServer = &cobra.Command{
 				return fmt.Errorf("failed to read file: %w", err)
 			}
 			defer utils.Clear(fileContent)
-			request.PrivateKey = make([]byte, len(fileContent))
-			copy(request.PrivateKey, fileContent)
+			request.AuthMethod = shieldv1.AuthMethod_AUTH_METHOD_KEY
+			request.PrivateKey = fileContent
 		}
-		if err := globalClient.Call("VaultServer.CreateEntry", &request, &reply); err != nil {
+		if _, err := globalClient.entries.CreateEntry(cmd.Context(), request); err != nil {
 			sp.FinalMSG = "Operation failed!\n"
-			return fmt.Errorf("failed to call daemon: %w", err)
-		}
-		if !reply.Success {
-			sp.FinalMSG = "Operation failed!\n"
-			return fmt.Errorf("failed to save SSH entry: %s", reply.ErrorMsg)
+			return fmt.Errorf("failed to save SSH entry: %w", err)
 		}
 		sp.FinalMSG = "SSH credentials saved!\n"
 		return nil
