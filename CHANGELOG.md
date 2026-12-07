@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** the CLI and daemon now communicate through gRPC instead of
+  `net/rpc`. Upgrade both binaries together and restart the daemon.
+- Building from source requires Go 1.26 or newer.
+
 ## [0.1.0] - 2026-07-23
 
 ### Added

@@ -9,6 +9,8 @@ Shield is a Linux-only Go tool that keeps SSH credentials in a local encrypted v
 ```bash
 ./build.sh                  # dev build: target/shldd (daemon) and target/cli (CLI)
 make release                # static amd64/arm64 tarballs + sha256sums.txt in target/dist/
+make proto                  # regenerate internal/gen from proto/ (needs protoc)
+make test                   # go test -race ./...
 go vet ./...
 gofmt -l .
 go test ./...
@@ -26,11 +28,15 @@ The daemon (`shieldd`) must be running for almost every CLI command. Vault and s
 
 ## Architecture
 
-Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (daemon). They talk `net/rpc` over a Unix socket, and the daemon rejects peers with a different UID (`SO_PEERCRED`).
+Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (daemon). They talk gRPC over a Unix socket without TLS; access control is the socket's `0600` mode plus a peer UID check (`SO_PEERCRED`) in the listener (`internal/server/transport.go`).
 
-An operation that touches vault data spans three places: request/reply types in `internal/api`, a method on `server.Session` in `internal/server/rpc.go` (registered as `VaultServer.<Method>`), and a cobra command in `internal/cli`. The exception is `shield verify`, which reads the vault file directly without the daemon.
+Contracts live in `proto/shield/v1/`, one file per service: `HealthService` (ping), `VaultService` (inspect, initialize, reset, unlock, lock), `EntryService` (server entries, no secrets) and `CredentialService` (the only one returning private keys). Generated code in `internal/gen/` is committed; never edit it by hand. Incompatible contract changes go in a new `v2` package.
 
-Handlers report expected failures through `Success`/`ErrorCode`/`ErrorMsg` in the reply. Handlers that read or write entries take `Session.mu` and call `requireUnlocked()`.
+An operation that touches vault data spans three places: the `.proto` file, a method in `internal/server/*_service.go`, and a cobra command in `internal/cli`. The exception is `shield verify`, which reads the vault file directly without the daemon.
+
+Handlers report failures as gRPC status codes (`NotFound`, `AlreadyExists`, `FailedPrecondition` for a locked vault, `Unauthenticated` for a wrong PIN); the CLI's `readableErrors` interceptor shows only the message. Handlers that read or write entries take `Session.mu`, call `requireUnlocked()`, and copy key bytes into replies because auto-lock wipes the originals.
+
+Tests for the services and CLI commands use `internal/server/servertest`, which serves a temporary vault on a real socket with an in-memory key share, so they never touch the Secret Service.
 
 Layering is ports and adapters: interfaces in `internal/core/ports.go`, implementations in `internal/adapters`, orchestration in `internal/services`. Raw-format access, backup and restore are optional interfaces (`SupportRawVault`, etc.) that `VaultService` type-asserts on the storage port.
 

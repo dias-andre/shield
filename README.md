@@ -93,7 +93,7 @@ go build -o shieldd cmd/shieldd/main.go
 mv shield shieldd ~/.local/bin/
 ```
 
-Shield is split into two binaries: the `shield` CLI and the `shieldd` daemon. The daemon holds the vault in memory and exposes it over a local Unix socket, so start it before using commands that need it:
+Shield is split into two binaries: the `shield` CLI and the `shieldd` daemon. The daemon holds the vault in memory and exposes it through a gRPC service on a local Unix socket, so start it before using commands that need it:
 
 ```bash
 shieldd
@@ -124,6 +124,11 @@ Connect with your server:
 ```bash
 shield connect aws-prod
 ```
+
+## Development
+
+The gRPC contracts are in `proto/shield/v1/`. After changing them, regenerate the
+Go code with `make proto` (requires `protoc`). Run the tests with `make test`.
 
 ## Roadmap
 
