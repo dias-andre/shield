@@ -1,0 +1,192 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"testing"
+
+	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
+	"github.com/dias-andre/shield/internal/server/servertest"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+)
+
+const testPIN = "correct horse battery"
+
+type clients struct {
+	health      shieldv1.HealthServiceClient
+	vault       shieldv1.VaultServiceClient
+	entries     shieldv1.EntryServiceClient
+	credentials shieldv1.CredentialServiceClient
+}
+
+func dial(t *testing.T) (clients, string) {
+	t.Helper()
+	_, socketPath := servertest.Start(t)
+	conn, err := grpc.NewClient("unix:"+socketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return clients{
+		health:      shieldv1.NewHealthServiceClient(conn),
+		vault:       shieldv1.NewVaultServiceClient(conn),
+		entries:     shieldv1.NewEntryServiceClient(conn),
+		credentials: shieldv1.NewCredentialServiceClient(conn),
+	}, socketPath
+}
+
+// pin returns a fresh copy because the server wipes the PIN it receives.
+func pin(value string) []byte { return []byte(value) }
+
+func wantCode(t *testing.T, err error, code codes.Code) {
+	t.Helper()
+	if got := status.Code(err); got != code {
+		t.Fatalf("expected status %s, got %s (%v)", code, got, err)
+	}
+}
+
+func must[T any](value T, err error) func(*testing.T) T {
+	return func(t *testing.T) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+}
+
+func keyEntry(name string, key []byte) *shieldv1.CreateEntryRequest {
+	return &shieldv1.CreateEntryRequest{
+		Entry:      &shieldv1.Entry{Name: name, User: "ubuntu", Host: "example.test:2222"},
+		AuthMethod: shieldv1.AuthMethod_AUTH_METHOD_KEY,
+		PrivateKey: key,
+	}
+}
+
+func TestPing(t *testing.T) {
+	c, _ := dial(t)
+	reply := must(c.health.Ping(context.Background(), &shieldv1.PingRequest{Number: 21}))(t)
+	if reply.GetNumber() != 42 {
+		t.Fatalf("expected 42, got %d", reply.GetNumber())
+	}
+}
+
+func TestSocketIsPrivate(t *testing.T) {
+	_, socketPath := dial(t)
+	info, err := os.Stat(socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected socket mode 0600, got %o", perm)
+	}
+}
+
+func TestLockedVaultRejectsDataCalls(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"ListEntries": func() error { _, err := c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{}); return err },
+		"GetEntry":    func() error { _, err := c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "a"}); return err },
+		"CreateEntry": func() error { _, err := c.entries.CreateEntry(ctx, keyEntry("a", []byte("k"))); return err },
+		"RemoveEntry": func() error {
+			_, err := c.entries.RemoveEntry(ctx, &shieldv1.RemoveEntryRequest{Name: "a"})
+			return err
+		},
+		"GetCredentials": func() error {
+			_, err := c.credentials.GetCredentials(ctx, &shieldv1.GetCredentialsRequest{Name: "a"})
+			return err
+		},
+		"GetPrivateKey": func() error {
+			_, err := c.credentials.GetPrivateKey(ctx, &shieldv1.GetPrivateKeyRequest{Name: "a"})
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) { wantCode(t, call(), codes.FailedPrecondition) })
+	}
+}
+
+func TestVaultLifecycle(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+
+	info := must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t)
+	if info.GetExists() || info.GetCompatibility() != shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_ABSENT {
+		t.Fatalf("unexpected inspection before setup: %v", info)
+	}
+	_, err := c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)})
+	wantCode(t, err, codes.FailedPrecondition)
+	_, err = c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{})
+	wantCode(t, err, codes.InvalidArgument)
+
+	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	info = must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t)
+	if info.GetCompatibility() != shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE || !info.GetKeyShare().GetValid() {
+		t.Fatalf("unexpected inspection after setup: %v", info)
+	}
+	_, err = c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)})
+	wantCode(t, err, codes.FailedPrecondition)
+	must(c.entries.CreateEntry(ctx, keyEntry("prod", []byte("key"))))(t)
+
+	must(c.vault.LockVault(ctx, &shieldv1.LockVaultRequest{}))(t)
+	_, err = c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{})
+	wantCode(t, err, codes.FailedPrecondition)
+	_, err = c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin("wrong PIN")})
+	wantCode(t, err, codes.Unauthenticated)
+
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)}))(t)
+	list := must(c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{}))(t)
+	if len(list.GetEntries()) != 1 || list.GetEntries()[0].GetName() != "prod" {
+		t.Fatalf("entry did not survive lock and unlock: %v", list)
+	}
+
+	reset := must(c.vault.ResetVault(ctx, &shieldv1.ResetVaultRequest{Pin: pin("replacement PIN")}))(t)
+	if _, err := os.Stat(reset.GetBackupPath()); err != nil {
+		t.Fatalf("reset backup: %v", err)
+	}
+	list = must(c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{}))(t)
+	if len(list.GetEntries()) != 0 {
+		t.Fatalf("reset vault is not empty: %v", list)
+	}
+}
+
+func TestEntriesAndCredentials(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	key := []byte("-----BEGIN KEY-----\n\x00\xff\n-----END KEY-----\n")
+
+	must(c.entries.CreateEntry(ctx, keyEntry("prod", key)))(t)
+	_, err := c.entries.CreateEntry(ctx, keyEntry("prod", key))
+	wantCode(t, err, codes.AlreadyExists)
+	_, err = c.entries.CreateEntry(ctx, &shieldv1.CreateEntryRequest{Entry: &shieldv1.Entry{Name: "bad"}})
+	wantCode(t, err, codes.InvalidArgument)
+
+	got := must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t).GetEntry()
+	if got.GetUser() != "ubuntu" || got.GetHost() != "example.test:2222" {
+		t.Fatalf("unexpected entry: %v", got)
+	}
+	creds := must(c.credentials.GetCredentials(ctx, &shieldv1.GetCredentialsRequest{Name: "prod"}))(t)
+	if creds.GetAuthMethod() != shieldv1.AuthMethod_AUTH_METHOD_KEY || !bytes.Equal(creds.GetPrivateKey(), key) {
+		t.Fatalf("unexpected credentials: %v", creds)
+	}
+	raw := must(c.credentials.GetPrivateKey(ctx, &shieldv1.GetPrivateKeyRequest{Name: "prod"}))(t)
+	if !bytes.Equal(raw.GetPrivateKey(), key) {
+		t.Fatalf("unexpected private key: %q", raw.GetPrivateKey())
+	}
+
+	must(c.entries.RemoveEntry(ctx, &shieldv1.RemoveEntryRequest{Name: "prod"}))(t)
+	_, err = c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"})
+	wantCode(t, err, codes.NotFound)
+	_, err = c.entries.RemoveEntry(ctx, &shieldv1.RemoveEntryRequest{Name: "prod"})
+	wantCode(t, err, codes.NotFound)
+	_, err = c.credentials.GetCredentials(ctx, &shieldv1.GetCredentialsRequest{Name: "prod"})
+	wantCode(t, err, codes.NotFound)
+	_, err = c.credentials.GetPrivateKey(ctx, &shieldv1.GetPrivateKeyRequest{Name: "prod"})
+	wantCode(t, err, codes.NotFound)
+}
