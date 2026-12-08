@@ -168,6 +168,40 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	}
 }
 
+func TestUnlockModeFromEnvironment(t *testing.T) {
+	runtimeDir, _ := servertest.Start(t)
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	secret := "correct horse battery"
+	stubPIN(t, &secret)
+
+	t.Setenv("SHIELD_UNLOCK_MODE", "fingerprint")
+	_, err := run(t, "", "setup")
+	wantError(t, err, "SHIELD_UNLOCK_MODE: invalid unlock mode")
+
+	t.Setenv("SHIELD_UNLOCK_MODE", "pin")
+	if out := mustRun(t, "setup"); !strings.Contains(out, "unlocked (pin mode)") {
+		t.Fatalf("setup: %s", out)
+	}
+	// Without the variable the vault keeps its mode, despite the keyring default.
+	t.Setenv("SHIELD_UNLOCK_MODE", "")
+	if out := mustRun(t, "unlock"); !strings.Contains(out, "unlocked (pin mode)") || strings.Contains(out, "backup") {
+		t.Fatalf("unlock: %s", out)
+	}
+	t.Setenv("SHIELD_UNLOCK_MODE", "keyring")
+	out := mustRun(t, "unlock")
+	for _, want := range []string{"re-encrypted from pin to keyring", "unlocked (keyring mode)", "Previous vault backup:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q: %s", want, out)
+		}
+	}
+
+	t.Setenv("SHIELD_UNLOCK_MODE", "")
+	out, err = run(t, "RESET\n", "setup", "--force")
+	if err != nil || !strings.Contains(out, "unlocked (keyring mode)") {
+		t.Fatalf("reset with the configured default: %v\n%s", err, out)
+	}
+}
+
 func TestCommandsReportMissingDaemon(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	_, err := run(t, "", "ls")

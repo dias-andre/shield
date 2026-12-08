@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
@@ -189,4 +190,42 @@ func TestEntriesAndCredentials(t *testing.T) {
 	wantCode(t, err, codes.NotFound)
 	_, err = c.credentials.GetPrivateKey(ctx, &shieldv1.GetPrivateKeyRequest{Name: "prod"})
 	wantCode(t, err, codes.NotFound)
+}
+
+func TestUnlockModes(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+	keyringMode, pinMode := shieldv1.UnlockMode_UNLOCK_MODE_KEYRING, shieldv1.UnlockMode_UNLOCK_MODE_PIN
+
+	_, err := c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN), UnlockMode: 99})
+	wantCode(t, err, codes.InvalidArgument)
+	created := must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	info := must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t)
+	if created.GetUnlockMode() != keyringMode || info.GetUnlockMode() != keyringMode ||
+		info.GetDefaultUnlockMode() != keyringMode || info.GetSuite() != "mlkem1024-aes256gcm" {
+		t.Fatalf("created %v, inspected %v", created, info)
+	}
+	must(c.entries.CreateEntry(ctx, keyEntry("prod", []byte("key"))))(t)
+
+	// A wrong PIN is refused even while unlocked, and changes nothing.
+	_, err = c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin("wrong"), UnlockMode: pinMode})
+	wantCode(t, err, codes.Unauthenticated)
+	must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t)
+
+	converted := must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN), UnlockMode: pinMode}))(t)
+	if converted.GetUnlockMode() != pinMode || converted.GetBackupPath() == "" {
+		t.Fatalf("not converted: %v", converted)
+	}
+	must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t)
+
+	// Saving must not overwrite a file replaced since the unlock.
+	vaultPath, _, _ := strings.Cut(converted.GetBackupPath(), ".pre-migration.")
+	if err := os.WriteFile(vaultPath, []byte("replaced by someone else"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.entries.CreateEntry(ctx, keyEntry("other", []byte("key")))
+	wantCode(t, err, codes.FailedPrecondition)
+	if data, _ := os.ReadFile(vaultPath); string(data) != "replaced by someone else" {
+		t.Fatal("the daemon overwrote a replaced vault")
+	}
 }
