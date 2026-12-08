@@ -76,6 +76,17 @@ signer_fingerprints() {
 
 if [ -n "$REGISTER" ]; then
     [ -f "$REGISTER" ] || die "no such file: $REGISTER"
+    # The signers file is committed, and ssh-keygen -l also accepts private keys:
+    # take nothing but a single OpenSSH public key line.
+    if grep -q 'PRIVATE KEY' "$REGISTER"; then
+        die "$REGISTER is a private key. Register the public one: ${REGISTER}.pub"
+    fi
+    key_line=$(grep -vE '^[[:space:]]*(#|$)' "$REGISTER" || true)
+    [ "$(printf '%s\n' "$key_line" | wc -l)" -eq 1 ] || die "$REGISTER must hold exactly one public key"
+    case "$key_line" in
+        ssh-*' '*|ecdsa-*' '*|sk-*' '*) ;;
+        *) die "$REGISTER is not an OpenSSH public key" ;;
+    esac
     fp=$(fingerprint_of "$REGISTER") || die "$REGISTER is not a public key"
     if signer_fingerprints | grep -qxF "$fp"; then
         echo "$fp is already trusted in $SIGNERS"
@@ -87,7 +98,7 @@ if [ -n "$REGISTER" ]; then
     printf 'Trust this key to sign Shield releases? [y/N] '
     read -r answer || answer=n
     case "$answer" in y|Y|yes) ;; *) die "not registered" ;; esac
-    type_and_key=$(awk '{print $1, $2}' "$REGISTER")
+    type_and_key=$(printf '%s\n' "$key_line" | awk '{print $1, $2}')
     mkdir -p "$(dirname "$SIGNERS")"
     printf '%s namespaces="%s" %s\n' "$PRINCIPAL" "$NAMESPACE" "$type_and_key" >> "$SIGNERS"
     echo "Added to $SIGNERS. Commit it, and add the key to your GitHub account as a Signing Key."
