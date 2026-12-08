@@ -2,18 +2,18 @@
 
 A secure, fast, and interactive command-line interface written in Go to manage your SSH servers and private keys. Shield currently supports Linux only.
 
-Shield acts as a local encrypted vault for your infrastructure credentials. Instead of leaving private `.pem` or `id_rsa` files lying around in plaintext, Shield encrypts everything using **AES-GCM 256-bit** encryption. The master key is never stored in files; it is securely managed by your Operating System's native Keyring.
+Shield acts as a local encrypted vault for your infrastructure credentials. Instead of leaving private `.pem` or `id_rsa` files lying around in plaintext, Shield keeps them in one encrypted file, opened with your PIN and, by default, a key held in your system keyring.
 
 ## Features
 
-* **OS Keyring Integration:** Secure master key storage natively integrated with your OS (works flawlessly on Linux/KDE with kdewallet).
-* **Military-Grade Encryption:** All host data, usernames, and private key contents are encrypted at rest using AES-GCM.
+* **Configurable unlocking:** PIN plus a key in the Secret Service, or a PIN alone.
+* **Authenticated encryption:** All host data, usernames, and private key contents are encrypted at rest with AES-256-GCM, by default in a hybrid with ML-KEM-1024.
 * **Interactive Prompts:** Beautiful and user-friendly terminal UI for adding resources, powered by `survey`.
 * **Zero Plaintext Files:** Private keys are ingested into the encrypted vault, keeping your `~/.ssh/` directory clean and safe.
 
 ## Security Disclaimer & Project Status
 
-Shield is currently in a BETA state. This is a passion project focused on improving developer productivity and personal credential organization. While it uses industry-standard encryption (AES-GCM 256-bit) and secure OS Keyring integration, please keep the following in mind:
+Shield is currently in a BETA state. This is a passion project focused on improving developer productivity and personal credential organization. While it uses standard primitives (Argon2id, AES-256-GCM and ML-KEM-1024) and OS keyring integration, please keep the following in mind:
 
 * **Development Phase**: This tool is in early development. The architecture is simple by design and may undergo significant changes.
 
@@ -101,7 +101,7 @@ shieldd
 
 ## Quick Start
 
-Initialize your vault (this generates a secure master key in your OS Keyring)
+Initialize your vault with a PIN (in the default mode, Shield also creates a key in your system keyring)
 
 ```bash
 shield setup
@@ -124,6 +124,37 @@ Connect with your server:
 ```bash
 shield connect aws-prod
 ```
+
+## Unlocking the vault
+
+| Mode | Needed to open the vault | Notes |
+|------|--------------------------|-------|
+| `keyring` (default) | PIN and a key in the Secret Service | Losing the keyring means losing the vault. |
+| `pin` | PIN only | Works without a keyring and the file can be moved to another machine. Use a long passphrase: it is the only protection of the file. |
+
+`SHIELD_UNLOCK_MODE` selects the mode:
+
+```bash
+SHIELD_UNLOCK_MODE=pin shield setup     # create a PIN-only vault
+SHIELD_UNLOCK_MODE=keyring shield unlock  # unlock and switch an existing vault
+shield unlock                            # keeps the vault's mode
+```
+
+Without the variable, new vaults use the mode in `~/.config/shield/config.toml`
+and existing vaults keep theirs. Switching mode re-encrypts the vault and keeps
+the previous file next to it. That backup is still protected the old way, so
+delete it once you no longer need it.
+
+```toml
+[unlock]
+mode = "keyring"             # or "pin"
+keyring_collection = "login"
+
+[crypto]
+suite = "mlkem1024-aes256gcm"  # or "aes256gcm"
+```
+
+Restart the daemon after editing the file.
 
 ## Development
 

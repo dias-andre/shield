@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Unlock modes `pin` and `keyring`, chosen with `SHIELD_UNLOCK_MODE` or
+  `unlock.mode` in `config.toml`.
+- Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
+  selectable encryption suites, including a hybrid with ML-KEM-1024.
+
+### Fixed
+
+- Resetting no longer replaces the key of an existing vault or writes it to disk.
+- A vault file replaced while unlocked is no longer overwritten with a stale key.
+- `shield unlock` now checks the PIN even when the vault is already unlocked.
+- The daemon no longer crashes when D-Bus is unavailable or `config.toml` is
+  invalid.
+
 ### Changed
+
+- **Breaking:** new vaults use format 0.5.0, which older releases cannot read.
+  Format 0.4.0 vaults keep working unchanged.
 
 - **Breaking:** the CLI and daemon now communicate through gRPC instead of
   `net/rpc`. Upgrade both binaries together and restart the daemon.
