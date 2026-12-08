@@ -194,6 +194,18 @@ in older backups until those are deleted.
 Vaults written by earlier releases are migrated by `shield unlock`, which keeps
 their protection (PIN only, or PIN and keyring) and a copy of the old file.
 
+## Exporting the vault
+
+`shield export vault FILE` writes a copy of the vault that opens on another
+machine. The copy is re-encrypted to `pin` mode, so it needs only its own PIN
+(at least 15 characters) and no keyring key. You are asked for the PIN of the
+current vault, then for the new PIN twice. The vault itself is not changed and
+`FILE` must not exist yet. Copy it to the other machine's vault path
+(`SHIELD_VAULT_PATH`) and run `shield unlock`.
+
+`--raw` copies the encrypted file as it is, without asking for a PIN. A vault in
+keyring mode will not open from that copy without this machine's keyring key.
+
 ## Development
 
 The gRPC contracts are in `proto/shield/v1/`. After changing them, regenerate the

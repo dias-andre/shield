@@ -20,6 +20,10 @@ service VaultService {
   rpc UnlockVault(UnlockVaultRequest) returns (UnlockVaultResponse);
   // LockVault locks the selected vault, or every vault when none is selected.
   rpc LockVault(LockVaultRequest) returns (LockVaultResponse);
+  // ExportVault returns a copy of the vault protected by export_pin alone, so it
+  // opens on any machine without this one's keyring. The vault on disk, its key
+  // share and the unlocked state are left as they are.
+  rpc ExportVault(ExportVaultRequest) returns (ExportVaultResponse);
 }
 
 enum VaultCompatibility {
@@ -106,3 +110,15 @@ message UnlockVaultResponse {
 message LockVaultRequest {}
 
 message LockVaultResponse {}
+
+message ExportVaultRequest {
+  // PIN of the vault being exported.
+  bytes pin = 1;
+  // PIN that protects the copy as its only factor.
+  bytes export_pin = 2;
+}
+
+message ExportVaultResponse {
+  // The encrypted vault file, in the current format and in PIN mode.
+  bytes data = 1;
+}

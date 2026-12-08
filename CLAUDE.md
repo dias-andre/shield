@@ -56,6 +56,8 @@ Layering is ports and adapters: interfaces in `internal/core/ports.go`, implemen
 - The daemon starts locked and holds the open vault until `shield lock` or the `unlock_cache_minutes` timer. Unlock, reset and entry writes are serialized by `Session.mu`.
 - Anything that replaces an existing vault must preserve the original file first.
 
+`shield export vault` asks the daemon (`VaultService.ExportVault` → `unlock.Manager.Export`) to seal the open vault again in `pin` mode with a new vault ID and PIN; the original file and keyring items are untouched. `--raw` copies the file without the daemon.
+
 The format version is independent of the app version (`internal/cli/root.go`, `Makefile`, `install.sh`).
 
 ## Known gaps

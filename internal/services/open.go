@@ -98,24 +98,44 @@ func (s *VaultService) OpenCurrent(pin, keyShare []byte) (*OpenVault, error) {
 // WriteCurrent atomically replaces the vault file with vault in format 0.5. The
 // new contents are decrypted once before the old file is touched.
 func (s *VaultService) WriteCurrent(vault *core.Vault, header vaultfile.Header, pin, keyShare []byte) (*OpenVault, error) {
-	if (keyShare != nil) != (header.Mode == core.UnlockModeKeyring) {
-		return nil, fmt.Errorf("key share does not match unlock mode %q", header.Mode)
-	}
-	_, key, err := deriveCurrent(header, pin, keyShare)
+	opened, data, err := s.sealCurrent(vault, header, pin, keyShare)
 	if err != nil {
 		return nil, err
 	}
-	opened := &OpenVault{Vault: vault, Mode: header.Mode, key: key, header: header}
-	data, err := s.encode(opened)
-	if err == nil {
-		err = s.storage.Save(data)
-	}
-	if err != nil {
-		clear(key)
+	if err := s.storage.Save(data); err != nil {
+		opened.WipeKey()
 		return nil, err
 	}
 	opened.digest = sha256.Sum256(data)
 	return opened, nil
+}
+
+// SealCurrent returns vault as the bytes of a format 0.5 file, without writing
+// anything. vault stays with the caller and is not erased.
+func (s *VaultService) SealCurrent(vault *core.Vault, header vaultfile.Header, pin, keyShare []byte) ([]byte, error) {
+	opened, data, err := s.sealCurrent(vault, header, pin, keyShare)
+	if err != nil {
+		return nil, err
+	}
+	opened.WipeKey()
+	return data, nil
+}
+
+func (s *VaultService) sealCurrent(vault *core.Vault, header vaultfile.Header, pin, keyShare []byte) (*OpenVault, []byte, error) {
+	if (keyShare != nil) != (header.Mode == core.UnlockModeKeyring) {
+		return nil, nil, fmt.Errorf("key share does not match unlock mode %q", header.Mode)
+	}
+	_, key, err := deriveCurrent(header, pin, keyShare)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened := &OpenVault{Vault: vault, Mode: header.Mode, key: key, header: header}
+	data, err := s.encode(opened)
+	if err != nil {
+		clear(key)
+		return nil, nil, err
+	}
+	return opened, data, nil
 }
 
 // Save writes the entries back with the key the vault was opened with.

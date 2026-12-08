@@ -102,6 +102,32 @@ func (v *vaultService) LockVault(ctx context.Context, _ *shieldv1.LockVaultReque
 	return &shieldv1.LockVaultResponse{}, nil
 }
 
+func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaultRequest) (*shieldv1.ExportVaultResponse, error) {
+	defer clear(req.GetPin())
+	defer clear(req.GetExportPin())
+	if len(req.GetPin()) == 0 || len(req.GetExportPin()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
+	}
+	s, err := v.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Exporting reads the vault file and changes nothing, so it can run while
+	// the vault is locked or unlocked; a read lock keeps writes out meanwhile.
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	data, err := s.manager.Export(req.GetPin(), req.GetExportPin())
+	switch {
+	case errors.Is(err, services.ErrDecryptionFailed):
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	case errors.Is(err, core.ErrPINTooShort):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	case err != nil:
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	return &shieldv1.ExportVaultResponse{Data: data}, nil
+}
+
 // open validates the request, runs the operation, maps its failure to a status
 // code and wipes the PIN. The mode of the returned result is safe to read.
 func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.UnlockMode, operation func(*unlock.Manager, []byte, core.UnlockMode) (*unlock.Result, error)) (*unlock.Result, error) {
