@@ -19,8 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
   selectable encryption suites, including a hybrid with ML-KEM-1024.
 
+- The JSON inside the vault now carries a `schema_version`. Vaults written
+  without it are read as the legacy schema and are upgraded the next time they
+  are saved; a vault from a newer schema is refused instead of being rewritten.
+
+- `scripts/release.sh` builds the release archives and signs their checksums
+  with an SSH key; `scripts/verify-release.sh` checks a release, optionally
+  against an expected fingerprint or a GitHub account. `signing/allowed_signers`
+  lists the trusted keys.
+- `install.sh --list-versions`, and a clear error when the requested version is
+  not published.
+
 ### Fixed
 
+- `install.sh` can install releases that predate the daemon (such as `0.1.0`):
+  it installs only the CLI instead of failing.
 - Resetting no longer replaces the key of an existing vault or writes it to disk.
 - A vault file replaced while unlocked is no longer overwritten with a stale key.
 - `shield unlock` now checks the PIN even when the vault is already unlocked.

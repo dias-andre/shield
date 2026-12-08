@@ -1,0 +1,7 @@
+# Public keys trusted to sign Shield releases, in ssh-keygen's allowed_signers
+# format:  <principal> namespaces="shield-release" <key type> <public key>
+#
+# Add yours with:  scripts/release.sh --register-key ~/.ssh/<key>.pub
+# This file lives in the repository, so on its own it only proves that a release
+# matches what the repository says. To prove the key is really the maintainer's,
+# verify with --fingerprint or --github (see scripts/verify-release.sh).

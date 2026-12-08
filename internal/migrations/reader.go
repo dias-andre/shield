@@ -10,12 +10,12 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/keystore"
+	"github.com/dias-andre/shield/internal/schema"
 	"github.com/dias-andre/shield/internal/services"
 	"golang.org/x/crypto/argon2"
 )
@@ -63,11 +63,7 @@ func (r *Reader) Read(data []byte, info services.VaultInfo, pin, keyShare []byte
 		return nil, errors.Join(services.ErrDecryptionFailed, err)
 	}
 	defer clear(plaintext)
-	vault := core.NewVault()
-	if err := json.Unmarshal(plaintext, &vault); err != nil {
-		return nil, err
-	}
-	return &vault, nil
+	return schema.Decode(plaintext)
 }
 
 func (r *Reader) hybridKey(data, pin, keyShare []byte) ([]byte, []byte, error) {

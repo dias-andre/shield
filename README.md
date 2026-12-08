@@ -52,6 +52,49 @@ different repository or install directories, pass `--repo`, `--bin-dir`, and
 `SHIELD_SYSTEMD_DIR`, `SHIELD_VERSION`, and `SHIELD_START_SERVICE` environment
 variables are also supported. After installation, run `shield setup`.
 
+#### Installing a previous version
+
+The same script, fetched straight from this repository, installs any published
+release. List them, then pass the one you want:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dias-andre/shield/main/install.sh \
+  | sh -s -- --list-versions
+
+curl -fsSL https://raw.githubusercontent.com/dias-andre/shield/main/install.sh \
+  | sh -s -- --version 0.1.0
+```
+
+Releases from before the daemon existed (such as `0.1.0`) contain only the
+`shield` binary, so they are installed without the systemd unit. Older releases
+cannot open a vault that a newer release has saved (see the vault format
+versions in the changelog), so keep a backup before going back.
+
+#### Verifying a release
+
+Releases are built with `scripts/release.sh`, which signs `sha256sums.txt` with
+the maintainer's SSH key (`sha256sums.txt.sig`, namespace `shield-release`).
+After downloading a release into a folder, check it with the script from this
+repository:
+
+```bash
+scripts/verify-release.sh ./downloaded-release
+```
+
+That checks the signature against `signing/allowed_signers` and the archives
+against the signed checksums. Because that file lives in this repository, it
+cannot prove by itself whose key it is. To check that, compare the printed
+fingerprint with one you got from somewhere the repository cannot change, or
+ask the script to look the key up on the maintainer's GitHub account:
+
+```bash
+scripts/verify-release.sh --github dias-andre ./downloaded-release
+scripts/verify-release.sh --fingerprint SHA256:... ./downloaded-release
+```
+
+Maintainers: `scripts/release.sh --help` explains how to register a signing key
+and build a signed release. It never uploads anything.
+
 ### Arch Linux (Native Package)
 
 Arch Linux users can compile and install Shield directly using the provided `PKGBUILD`. This ensures the application is tracked by `pacman`.

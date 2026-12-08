@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dias-andre/shield/internal/adapters"
@@ -16,8 +17,10 @@ import (
 	"github.com/dias-andre/shield/internal/keystore"
 	"github.com/dias-andre/shield/internal/keystore/keystoretest"
 	"github.com/dias-andre/shield/internal/migrations"
+	"github.com/dias-andre/shield/internal/schema"
 	"github.com/dias-andre/shield/internal/services"
 	"github.com/dias-andre/shield/internal/vaultcrypto"
+	"github.com/dias-andre/shield/internal/vaultfile"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -100,9 +103,8 @@ func hasEntry(t *testing.T, result *Result, name string) {
 // layout and derivation of the releases that produced it.
 func (f fixture) writeOld(t *testing.T, version string, secret string, share []byte) []byte {
 	t.Helper()
-	vault := core.NewVault()
-	vault.Entries["old"] = core.SSHEntry{Name: "old", Host: "old.test"}
-	plain, err := json.Marshal(&vault)
+	// Releases that wrote these formats had no schema_version.
+	plain, err := json.Marshal(map[string]any{"entries": map[string]core.SSHEntry{"old": {Name: "old", Host: "old.test"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,4 +523,88 @@ func TestRestoreUsesAKeyShareSavedByEarlierReleases(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasEntry(t, ok(t)(f.Unlock([]byte(secret), "")), "old")
+}
+
+// writeDocument seals plaintext as a format 0.5 PIN vault, the way a release
+// with another schema would have.
+func (f fixture) writeDocument(t *testing.T, plaintext string) {
+	t.Helper()
+	params := vaultcrypto.Params{Time: 1, Memory: 64, Threads: 1}
+	suite, err := vaultcrypto.ByName("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := vaultfile.NewHeader(suite.ID(), pin, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := vaultcrypto.DeriveMasterKey([]byte(secret), header.Salt[:], nil, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := suite.Seal(key, header.Marshal(), []byte(plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, append(header.Marshal(), sealed...))
+}
+
+func (f fixture) plaintext(t *testing.T) string {
+	t.Helper()
+	data := f.read(t)
+	header, sealed, err := vaultfile.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suite, err := vaultcrypto.ByID(header.Suite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := vaultcrypto.DeriveMasterKey([]byte(secret), header.Salt[:], nil, header.Params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := suite.Open(key, header.Marshal(), sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(plain)
+}
+
+func TestUnversionedSchemaIsUpgradedOnTheNextSave(t *testing.T) {
+	f := newFixture(t)
+	f.writeDocument(t, `{"entries":{"old":{"name":"old","host":"old.test"}}}`)
+
+	result := ok(t)(f.Unlock([]byte(secret), ""))
+	defer result.Open.Close()
+	hasEntry(t, result, "old")
+	if result.Open.Vault.SchemaVersion != core.CurrentSchemaVersion {
+		t.Fatalf("schema version = %d, want %d", result.Open.Vault.SchemaVersion, core.CurrentSchemaVersion)
+	}
+	if strings.Contains(f.plaintext(t), "schema_version") {
+		t.Fatal("unlocking alone rewrote the vault")
+	}
+
+	f.add(t, result.Open, "new")
+	if !strings.Contains(f.plaintext(t), `"schema_version":1`) {
+		t.Fatalf("saved vault is not versioned: %s", f.plaintext(t))
+	}
+	reopened := ok(t)(f.Unlock([]byte(secret), ""))
+	defer reopened.Open.Close()
+	hasEntry(t, reopened, "old")
+	hasEntry(t, reopened, "new")
+}
+
+func TestVaultFromANewerSchemaIsNotOpened(t *testing.T) {
+	f := newFixture(t)
+	f.writeDocument(t, `{"schema_version":99,"entries":{}}`)
+	before := f.read(t)
+
+	_, err := f.Unlock([]byte(secret), "")
+	if !errors.Is(err, schema.ErrUnsupportedSchema) {
+		t.Fatalf("error = %v, want ErrUnsupportedSchema", err)
+	}
+	if !bytes.Equal(f.read(t), before) {
+		t.Fatal("the vault file was modified")
+	}
 }
