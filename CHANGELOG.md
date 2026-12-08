@@ -22,13 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The JSON inside the vault now carries a `schema_version`. Vaults written
   without it are read as the legacy schema and are upgraded the next time they
   are saved; a vault from a newer schema is refused instead of being rewritten.
-
 - `scripts/release.sh` builds the release archives and signs their checksums
   with an SSH key; `scripts/verify-release.sh` checks a release, optionally
   against an expected fingerprint or a GitHub account. `signing/allowed_signers`
   lists the trusted keys.
 - `install.sh --list-versions`, and a clear error when the requested version is
   not published.
+- `shield export entries` writes the servers as JSON or an ssh config without
+  secrets; `--include-keys --dir` also writes the private keys as plaintext
+  files into a new directory, after confirmation.
 
 ### Fixed
 
