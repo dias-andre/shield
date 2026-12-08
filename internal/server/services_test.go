@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
@@ -28,7 +29,13 @@ type clients struct {
 
 func dial(t *testing.T) (clients, string) {
 	t.Helper()
-	_, socketPath := servertest.Start(t)
+	return dialAt(t, filepath.Join(t.TempDir(), "keys.vault"))
+}
+
+// dialAt connects to a daemon serving the vault at vaultPath.
+func dialAt(t *testing.T, vaultPath string) (clients, string) {
+	t.Helper()
+	_, socketPath := servertest.StartAt(t, vaultPath)
 	conn, err := grpc.NewClient("unix:"+socketPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -159,8 +166,8 @@ func TestVaultLifecycle(t *testing.T) {
 	}
 
 	reset := must(c.vault.ResetVault(ctx, &shieldv1.ResetVaultRequest{Pin: pin("replacement PIN")}))(t)
-	if _, err := os.Stat(reset.GetBackupPath()); err != nil {
-		t.Fatalf("reset backup: %v", err)
+	if !reset.GetBackedUp() {
+		t.Fatal("reset did not keep a backup")
 	}
 	_, err = c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{})
 	wantCode(t, err, codes.FailedPrecondition) // neither does resetting
@@ -208,7 +215,8 @@ func TestEntriesAndCredentials(t *testing.T) {
 }
 
 func TestUnlockModes(t *testing.T) {
-	c, _ := dial(t)
+	vaultPath := filepath.Join(t.TempDir(), "keys.vault")
+	c, _ := dialAt(t, vaultPath)
 	ctx := context.Background()
 	keyringMode, pinMode := shieldv1.UnlockMode_UNLOCK_MODE_KEYRING, shieldv1.UnlockMode_UNLOCK_MODE_PIN
 
@@ -229,13 +237,12 @@ func TestUnlockModes(t *testing.T) {
 	must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t)
 
 	converted := must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN), UnlockMode: pinMode}))(t)
-	if converted.GetUnlockMode() != pinMode || converted.GetBackupPath() == "" {
+	if converted.GetUnlockMode() != pinMode || !converted.GetBackedUp() {
 		t.Fatalf("not converted: %v", converted)
 	}
 	must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t)
 
 	// Saving must not overwrite a file replaced since the unlock.
-	vaultPath := info.GetVaultPath()
 	if err := os.WriteFile(vaultPath, []byte("replaced by someone else"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -286,22 +293,34 @@ func TestBackupsThroughTheService(t *testing.T) {
 }
 
 func TestClientCannotChooseTheVault(t *testing.T) {
-	c, _ := dial(t)
-	ctx := context.Background()
-	served := must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t).GetVaultPath()
+	served := filepath.Join(t.TempDir(), "keys.vault")
+	c, _ := dialAt(t, served)
 
 	// the metadata an earlier build of the CLI used to select a vault
 	otherPath := filepath.Join(t.TempDir(), "work.vault")
-	other := metadata.AppendToOutgoingContext(ctx, "shield-vault-path-bin", otherPath)
+	other := metadata.AppendToOutgoingContext(context.Background(), "shield-vault-path-bin", otherPath)
 
 	must(c.vault.InitializeVault(other, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
-	if info := must(c.vault.InspectVault(other, &shieldv1.InspectVaultRequest{}))(t); info.GetVaultPath() != served {
-		t.Fatalf("path %q, want %q", info.GetVaultPath(), served)
-	}
 	if _, err := os.Stat(served); err != nil {
 		t.Fatalf("the daemon's vault was not created: %v", err)
 	}
 	if _, err := os.Stat(otherPath); !os.IsNotExist(err) {
 		t.Fatalf("a client created a vault of its choosing: %v", err)
+	}
+}
+
+func TestErrorsDoNotRevealTheVaultLocation(t *testing.T) {
+	dir := t.TempDir()
+	c, _ := dialAt(t, filepath.Join(dir, "keys.vault"))
+	ctx := context.Background()
+	createUnlocked(t, ctx, c)
+	// A file where the backup directory belongs makes saving fail on a path.
+	if err := os.WriteFile(filepath.Join(dir, ".snapshots"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.entries.CreateEntry(ctx, keyEntry("prod", []byte("key")))
+	wantCode(t, err, codes.Internal)
+	if message := status.Convert(err).Message(); strings.Contains(message, dir) || !strings.Contains(message, "see its logs") {
+		t.Fatalf("unexpected message: %q", message)
 	}
 }

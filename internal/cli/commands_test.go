@@ -178,7 +178,7 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	_, err = run(t, "no\n", "setup", "--force")
 	wantError(t, err, "force setup cancelled")
 	out, err := run(t, "RESET\n", "setup", "--force")
-	if err != nil || !strings.Contains(out, "Previous vault backup:") {
+	if err != nil || !strings.Contains(out, "kept as a backup (see") {
 		t.Fatalf("force setup: %v\n%s", err, out)
 	}
 }
@@ -204,7 +204,7 @@ func TestUnlockModeFromEnvironment(t *testing.T) {
 	}
 	t.Setenv("SHIELD_UNLOCK_MODE", "keyring")
 	out := mustRun(t, "unlock")
-	for _, want := range []string{"re-encrypted from pin to keyring", "unlocked (keyring mode)", "Previous vault backup:"} {
+	for _, want := range []string{"re-encrypted from pin to keyring", "unlocked (keyring mode)", "kept as a backup (see"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q: %s", want, out)
 		}
@@ -231,21 +231,30 @@ func TestBackupAndVaultPathCommands(t *testing.T) {
 	_, err := run(t, "", "setup")
 	wantError(t, err, "requires at least 8 characters")
 	secret = "correct horse battery"
-	if out := mustRun(t, "setup"); !strings.Contains(out, "Vault: "+vaultPath) {
+	if out := mustRun(t, "setup"); strings.Contains(out, vaultPath) {
 		t.Fatalf("setup: %s", out)
 	}
 	if _, err := os.Stat(vaultPath); err != nil {
 		t.Fatalf("vault not written to the selected path: %v", err)
 	}
 	mustRun(t, "unlock")
-	if out := mustRun(t, "verify"); !strings.Contains(out, "Vault: "+vaultPath) {
+	if out := mustRun(t, "verify"); strings.Contains(out, vaultPath) || strings.Contains(out, "✗") {
 		t.Fatalf("verify: %s", out)
+	}
+
+	if err := os.Chmod(vaultPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = run(t, "", "verify")
+	wantError(t, err, "verification failed")
+	if err := os.Chmod(vaultPath, 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	out := mustRun(t, "backup", "create")
 	name := strings.TrimSpace(strings.TrimPrefix(out, "Backup created: "))
 	if out := mustRun(t, "backup", "list"); !strings.Contains(out, name) || !strings.Contains(out, "manual") ||
-		!strings.Contains(out, filepath.Join(filepath.Dir(vaultPath), ".snapshots")) {
+		strings.Contains(out, filepath.Dir(vaultPath)) {
 		t.Fatalf("list: %s", out)
 	}
 	if out := mustRun(t, "backup", "restore", "--force", name); !strings.Contains(out, "Vault restored") {

@@ -14,7 +14,7 @@ import (
 )
 
 func loadVault() *server.Session {
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel})))
 	fail := func(message string, err error) {
 		slog.Error(message, "error", err)
 		os.Exit(1)
@@ -38,7 +38,8 @@ func loadVault() *server.Session {
 	if err != nil {
 		fail("invalid configuration", err)
 	}
-	slog.Info("configuration loaded", "vault", vaultPath)
+	slog.Info("configuration loaded")
+	slog.Debug("serving vault", "path", vaultPath)
 	return session
 }
 

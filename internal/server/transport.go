@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,20 +9,42 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
 )
 
 // NewGRPCServer returns a gRPC server with every shield service backed by session.
 func NewGRPCServer(session *Session) *grpc.Server {
-	srv := grpc.NewServer()
+	srv := grpc.NewServer(grpc.UnaryInterceptor(hideLocations(session)))
 	shieldv1.RegisterHealthServiceServer(srv, &healthService{})
 	shieldv1.RegisterVaultServiceServer(srv, &vaultService{session: session})
 	shieldv1.RegisterEntryServiceServer(srv, &entryService{session: session})
 	shieldv1.RegisterCredentialServiceServer(srv, &credentialService{session: session})
 	shieldv1.RegisterBackupServiceServer(srv, &backupService{session: session})
 	return srv
+}
+
+// hideLocations keeps the paths of the daemon out of what clients are told:
+// system errors name the file they failed on.
+func hideLocations(session *Session) grpc.UnaryServerInterceptor {
+	private := []string{filepath.Dir(session.path), session.manager.BackupDir()}
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		reply, err := handler(ctx, req)
+		if err == nil {
+			return reply, nil
+		}
+		failure := status.Convert(err)
+		for _, dir := range private {
+			if strings.Contains(failure.Message(), dir) {
+				slog.Warn("request failed", "method", info.FullMethod, "error", failure.Message())
+				return nil, status.Error(failure.Code(), "the daemon could not access the vault files; see its logs")
+			}
+		}
+		return nil, err
+	}
 }
 
 // Listen creates the daemon's Unix socket, replacing a stale one. The returned

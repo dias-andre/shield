@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shield backup create|list|restore`, with an automatic backup before every
   change.
 - `SHIELD_VAULT_PATH`, set on the daemon, to choose the vault file it serves. The
-  CLI cannot select another one.
+  CLI cannot select another one and is not told the location or format version.
 - Minimum length for new PINs: 8 characters, or 15 when the PIN is the only
   protection.
 - Unlock modes `pin` and `keyring`. `shield setup` explains both and asks which

@@ -23,7 +23,6 @@ func backupToProto(b unlock.Backup) *shieldv1.Backup {
 		Name:          b.Name,
 		Reason:        b.Reason,
 		CreatedAtUnix: b.CreatedAt.Unix(),
-		Version:       b.Version,
 		UnlockMode:    modeToProto[b.Mode],
 	}
 }
@@ -57,7 +56,7 @@ func (b *backupService) ListBackups(ctx context.Context, _ *shieldv1.ListBackups
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	reply := &shieldv1.ListBackupsResponse{Directory: s.manager.BackupDir()}
+	reply := &shieldv1.ListBackupsResponse{}
 	for _, item := range all {
 		reply.Backups = append(reply.Backups, backupToProto(item))
 	}
@@ -78,6 +77,7 @@ func (b *backupService) RestoreBackup(ctx context.Context, req *shieldv1.Restore
 	}
 	// The unlocked entries belong to the replaced file.
 	s.close()
-	slog.Info("vault restored from backup", "backup", req.GetName(), "previous", previous)
-	return &shieldv1.RestoreBackupResponse{PreviousBackupPath: previous}, nil
+	slog.Info("vault restored from backup", "backup", req.GetName())
+	slog.Debug("replaced vault preserved", "path", previous)
+	return &shieldv1.RestoreBackupResponse{PreviousBackedUp: previous != ""}, nil
 }

@@ -25,6 +25,7 @@ const (
 	VaultService_UnlockVault_FullMethodName     = "/shield.v1.VaultService/UnlockVault"
 	VaultService_LockVault_FullMethodName       = "/shield.v1.VaultService/LockVault"
 	VaultService_ExportVault_FullMethodName     = "/shield.v1.VaultService/ExportVault"
+	VaultService_VerifyVault_FullMethodName     = "/shield.v1.VaultService/VerifyVault"
 )
 
 // VaultServiceClient is the client API for VaultService service.
@@ -49,9 +50,11 @@ type VaultServiceClient interface {
 	// LockVault locks the vault.
 	LockVault(ctx context.Context, in *LockVaultRequest, opts ...grpc.CallOption) (*LockVaultResponse, error)
 	// ExportVault returns a copy of the vault protected by export_pin alone, so it
-	// opens on any machine without this one's keyring. The vault on disk, its key
+	// opens on any machine without this one's keyring, or the file as it is. The vault on disk, its key
 	// share and the unlocked state are left as they are.
 	ExportVault(ctx context.Context, in *ExportVaultRequest, opts ...grpc.CallOption) (*ExportVaultResponse, error)
+	// VerifyVault checks the vault file without opening it.
+	VerifyVault(ctx context.Context, in *VerifyVaultRequest, opts ...grpc.CallOption) (*VerifyVaultResponse, error)
 }
 
 type vaultServiceClient struct {
@@ -122,6 +125,16 @@ func (c *vaultServiceClient) ExportVault(ctx context.Context, in *ExportVaultReq
 	return out, nil
 }
 
+func (c *vaultServiceClient) VerifyVault(ctx context.Context, in *VerifyVaultRequest, opts ...grpc.CallOption) (*VerifyVaultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VerifyVaultResponse)
+	err := c.cc.Invoke(ctx, VaultService_VerifyVault_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // VaultServiceServer is the server API for VaultService service.
 // All implementations must embed UnimplementedVaultServiceServer
 // for forward compatibility.
@@ -144,9 +157,11 @@ type VaultServiceServer interface {
 	// LockVault locks the vault.
 	LockVault(context.Context, *LockVaultRequest) (*LockVaultResponse, error)
 	// ExportVault returns a copy of the vault protected by export_pin alone, so it
-	// opens on any machine without this one's keyring. The vault on disk, its key
+	// opens on any machine without this one's keyring, or the file as it is. The vault on disk, its key
 	// share and the unlocked state are left as they are.
 	ExportVault(context.Context, *ExportVaultRequest) (*ExportVaultResponse, error)
+	// VerifyVault checks the vault file without opening it.
+	VerifyVault(context.Context, *VerifyVaultRequest) (*VerifyVaultResponse, error)
 	mustEmbedUnimplementedVaultServiceServer()
 }
 
@@ -174,6 +189,9 @@ func (UnimplementedVaultServiceServer) LockVault(context.Context, *LockVaultRequ
 }
 func (UnimplementedVaultServiceServer) ExportVault(context.Context, *ExportVaultRequest) (*ExportVaultResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ExportVault not implemented")
+}
+func (UnimplementedVaultServiceServer) VerifyVault(context.Context, *VerifyVaultRequest) (*VerifyVaultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method VerifyVault not implemented")
 }
 func (UnimplementedVaultServiceServer) mustEmbedUnimplementedVaultServiceServer() {}
 func (UnimplementedVaultServiceServer) testEmbeddedByValue()                      {}
@@ -304,6 +322,24 @@ func _VaultService_ExportVault_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _VaultService_VerifyVault_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VerifyVaultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(VaultServiceServer).VerifyVault(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: VaultService_VerifyVault_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(VaultServiceServer).VerifyVault(ctx, req.(*VerifyVaultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // VaultService_ServiceDesc is the grpc.ServiceDesc for VaultService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -334,6 +370,10 @@ var VaultService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ExportVault",
 			Handler:    _VaultService_ExportVault_Handler,
+		},
+		{
+			MethodName: "VerifyVault",
+			Handler:    _VaultService_VerifyVault_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

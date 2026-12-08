@@ -32,9 +32,9 @@ Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (
 
 Contracts live in `proto/shield/v1/`, one file per service: `HealthService` (ping), `VaultService` (inspect, initialize, reset, unlock, lock), `BackupService` (create, list, restore), `EntryService` (server entries, no secrets) and `CredentialService` (the only one returning private keys). Generated code in `internal/gen/` is committed; never edit it by hand. Incompatible contract changes go in a new `v2` package.
 
-The daemon serves a single vault through one `server.Session`. Only the daemon chooses its path: the CLI must not read `SHIELD_VAULT_PATH` or send a location, and asks `InspectVault` when it needs the path.
+The daemon serves a single vault through one `server.Session`. Only the daemon chooses its path: the CLI must not read `SHIELD_VAULT_PATH` or send a location. Vault paths and format versions never go to clients: replies say only that a backup was kept, anything that reads the file (`VerifyVault`, raw export) runs in the daemon, and the `hideLocations` interceptor replaces error messages that name a vault or backup directory. Log such details with `slog.Debug`, shown only by daemons built with `-tags debug` (as `build.sh` does).
 
-An operation that touches vault data spans three places: the `.proto` file, a method in `internal/server/*_service.go`, and a cobra command in `internal/cli`. The exception is `shield verify`, which asks the daemon for the path and then reads the file directly.
+An operation that touches vault data spans three places: the `.proto` file, a method in `internal/server/*_service.go`, and a cobra command in `internal/cli`.
 
 Handlers report failures as gRPC status codes (`NotFound`, `AlreadyExists`, `FailedPrecondition` for a locked or externally changed vault, `Unauthenticated` for a wrong PIN or key); the CLI's `readableErrors` interceptor shows only the message. Handlers that read or write entries take `Session.mu`, call `requireUnlocked()`, and copy key bytes into replies because auto-lock wipes the originals.
 
@@ -61,7 +61,7 @@ Layering is ports and adapters: interfaces in `internal/core/ports.go`, implemen
 
 - The JSON sealed inside the file has its own `schema_version` (`core.CurrentSchemaVersion`), independent of the file format. Read and write it only through `internal/schema`: `Decode` upgrades older documents (an absent field is schema 0, kept as a frozen, unexported legacy type in `schema/legacy.go`) and refuses newer ones with `ErrUnsupportedSchema`; `Encode` always stamps the current version. Unlocking never rewrites the file; the upgrade is saved with the next change. To add a schema version follow the steps in the `internal/schema` package doc, and raise the file format version too when an older release would drop data on save.
 
-`shield export vault` asks the daemon (`VaultService.ExportVault` → `unlock.Manager.Export`) to seal the open vault again in `pin` mode with a new vault ID and PIN; the original file and keyring items are untouched. `--raw` copies the file without the daemon.
+`shield export vault` asks the daemon (`VaultService.ExportVault` → `unlock.Manager.Export`) to seal the open vault again in `pin` mode with a new vault ID and PIN; the original file and keyring items are untouched. `--raw` returns the file as it is.
 
 The format version is independent of the app version (`internal/cli/root.go`, `Makefile`, `install.sh`).
 
@@ -71,6 +71,5 @@ Releases are signed with `scripts/release.sh` (SSH signature over `sha256sums.tx
 
 Check these before relying on the related behavior:
 
-- `shield verify` always reports bad permissions (`Mode().Type().Perm()` is always 0, and the CLI's `permissionsPass` starts as `false`).
 - `vault_load_mode`, `keyring_timeout_seconds` and `backup.thread_limit` in the config file are not used.
 - `shield connect` runs `ssh-add -D` afterwards, removing every key in the user's agent.

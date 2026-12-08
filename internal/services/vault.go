@@ -108,12 +108,9 @@ func (s *VaultService) Load() ([]byte, error) { return s.storage.Load() }
 // Replace atomically overwrites the file. The caller preserves the old one.
 func (s *VaultService) Replace(data []byte) error { return s.storage.Save(data) }
 
-func (s *VaultService) CheckVaultHealth() (bool, error) {
-	if err := s.storage.ValidateVault(); err != nil {
-		return false, err
-	}
-	if s.storage.GetVaultSize() <= s.crypto.GetMinimumVaultSize() {
-		return false, fmt.Errorf("invalid vault size")
-	}
-	return true, nil
+// CheckVaultHealth checks the vault file without opening it.
+func (s *VaultService) CheckVaultHealth() (core.VaultHealth, error) {
+	health, err := s.storage.CheckHealth()
+	health.SizeOK = health.SizeOK && s.storage.GetVaultSize() > s.crypto.GetMinimumVaultSize()
+	return health, err
 }

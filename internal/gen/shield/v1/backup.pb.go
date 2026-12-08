@@ -28,8 +28,7 @@ type Backup struct {
 	// pre-restore.
 	Reason        string     `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	CreatedAtUnix int64      `protobuf:"varint,3,opt,name=created_at_unix,json=createdAtUnix,proto3" json:"created_at_unix,omitempty"`
-	Version       string     `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
-	UnlockMode    UnlockMode `protobuf:"varint,5,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
+	UnlockMode    UnlockMode `protobuf:"varint,4,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83,13 +82,6 @@ func (x *Backup) GetCreatedAtUnix() int64 {
 		return x.CreatedAtUnix
 	}
 	return 0
-}
-
-func (x *Backup) GetVersion() string {
-	if x != nil {
-		return x.Version
-	}
-	return ""
 }
 
 func (x *Backup) GetUnlockMode() UnlockMode {
@@ -219,7 +211,6 @@ type ListBackupsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Newest first.
 	Backups       []*Backup `protobuf:"bytes,1,rep,name=backups,proto3" json:"backups,omitempty"`
-	Directory     string    `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -259,13 +250,6 @@ func (x *ListBackupsResponse) GetBackups() []*Backup {
 		return x.Backups
 	}
 	return nil
-}
-
-func (x *ListBackupsResponse) GetDirectory() string {
-	if x != nil {
-		return x.Directory
-	}
-	return ""
 }
 
 type RestoreBackupRequest struct {
@@ -323,10 +307,10 @@ func (x *RestoreBackupRequest) GetPin() []byte {
 
 type RestoreBackupResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Copy of the replaced vault, empty when there was none.
-	PreviousBackupPath string `protobuf:"bytes,1,opt,name=previous_backup_path,json=previousBackupPath,proto3" json:"previous_backup_path,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Set when the replaced vault was kept as a backup.
+	PreviousBackedUp bool `protobuf:"varint,1,opt,name=previous_backed_up,json=previousBackedUp,proto3" json:"previous_backed_up,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RestoreBackupResponse) Reset() {
@@ -359,37 +343,35 @@ func (*RestoreBackupResponse) Descriptor() ([]byte, []int) {
 	return file_shield_v1_backup_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *RestoreBackupResponse) GetPreviousBackupPath() string {
+func (x *RestoreBackupResponse) GetPreviousBackedUp() bool {
 	if x != nil {
-		return x.PreviousBackupPath
+		return x.PreviousBackedUp
 	}
-	return ""
+	return false
 }
 
 var File_shield_v1_backup_proto protoreflect.FileDescriptor
 
 const file_shield_v1_backup_proto_rawDesc = "" +
 	"\n" +
-	"\x16shield/v1/backup.proto\x12\tshield.v1\x1a\x15shield/v1/vault.proto\"\xae\x01\n" +
+	"\x16shield/v1/backup.proto\x12\tshield.v1\x1a\x15shield/v1/vault.proto\"\x94\x01\n" +
 	"\x06Backup\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12&\n" +
-	"\x0fcreated_at_unix\x18\x03 \x01(\x03R\rcreatedAtUnix\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\tR\aversion\x126\n" +
-	"\vunlock_mode\x18\x05 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"\x0fcreated_at_unix\x18\x03 \x01(\x03R\rcreatedAtUnix\x126\n" +
+	"\vunlock_mode\x18\x04 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
 	"unlockMode\"\x15\n" +
 	"\x13CreateBackupRequest\"A\n" +
 	"\x14CreateBackupResponse\x12)\n" +
 	"\x06backup\x18\x01 \x01(\v2\x11.shield.v1.BackupR\x06backup\"\x14\n" +
-	"\x12ListBackupsRequest\"`\n" +
+	"\x12ListBackupsRequest\"B\n" +
 	"\x13ListBackupsResponse\x12+\n" +
-	"\abackups\x18\x01 \x03(\v2\x11.shield.v1.BackupR\abackups\x12\x1c\n" +
-	"\tdirectory\x18\x02 \x01(\tR\tdirectory\"<\n" +
+	"\abackups\x18\x01 \x03(\v2\x11.shield.v1.BackupR\abackups\"<\n" +
 	"\x14RestoreBackupRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
-	"\x03pin\x18\x02 \x01(\fR\x03pin\"I\n" +
-	"\x15RestoreBackupResponse\x120\n" +
-	"\x14previous_backup_path\x18\x01 \x01(\tR\x12previousBackupPath2\x82\x02\n" +
+	"\x03pin\x18\x02 \x01(\fR\x03pin\"E\n" +
+	"\x15RestoreBackupResponse\x12,\n" +
+	"\x12previous_backed_up\x18\x01 \x01(\bR\x10previousBackedUp2\x82\x02\n" +
 	"\rBackupService\x12O\n" +
 	"\fCreateBackup\x12\x1e.shield.v1.CreateBackupRequest\x1a\x1f.shield.v1.CreateBackupResponse\x12L\n" +
 	"\vListBackups\x12\x1d.shield.v1.ListBackupsRequest\x1a\x1e.shield.v1.ListBackupsResponse\x12R\n" +

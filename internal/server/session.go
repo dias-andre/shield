@@ -87,7 +87,7 @@ func (s *Session) run(operation func() (*unlock.Result, error)) (*unlock.Result,
 		return nil, err
 	}
 	if result.BackupPath != "" {
-		slog.Info("previous vault file preserved", "from_version", result.FromVersion, "to_version", result.Open.Version(), "backup", result.BackupPath)
+		slog.Debug("previous vault file preserved", "from_version", result.FromVersion, "to_version", result.Open.Version(), "backup", result.BackupPath)
 	}
 	s.close()
 	return result, nil

@@ -211,8 +211,8 @@ characters are accepted. Vaults that already have a shorter PIN still open.
 
 The daemon decides which vault it serves: its `SHIELD_VAULT_PATH`, then
 `vault.storage_dir` in `config.toml`, then `$XDG_DATA_HOME/shield/keys.vault`.
-The CLI cannot select another one; setting the variable for a `shield` command
-has no effect.
+The CLI cannot select another one and is never told where it is; setting the
+variable for a `shield` command has no effect.
 
 To change it for the installed service, add the variable to the unit with
 `systemctl --user edit shield.service`:

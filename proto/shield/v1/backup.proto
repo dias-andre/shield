@@ -20,8 +20,7 @@ message Backup {
   // pre-restore.
   string reason = 2;
   int64 created_at_unix = 3;
-  string version = 4;
-  UnlockMode unlock_mode = 5;
+  UnlockMode unlock_mode = 4;
 }
 
 message CreateBackupRequest {}
@@ -35,7 +34,6 @@ message ListBackupsRequest {}
 message ListBackupsResponse {
   // Newest first.
   repeated Backup backups = 1;
-  string directory = 2;
 }
 
 message RestoreBackupRequest {
@@ -45,6 +43,6 @@ message RestoreBackupRequest {
 }
 
 message RestoreBackupResponse {
-  // Copy of the replaced vault, empty when there was none.
-  string previous_backup_path = 1;
+  // Set when the replaced vault was kept as a backup.
+  bool previous_backed_up = 1;
 }

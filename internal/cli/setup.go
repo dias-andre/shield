@@ -86,12 +86,12 @@ func checkSetup(info *shieldv1.InspectVaultResponse, reset bool) error {
 	compatibility := compatibilityNames[info.GetCompatibility()]
 	if !reset && compatibility != services.VaultAbsent {
 		if info.Exists {
-			return fmt.Errorf("setup refused: vault already exists (version %s, status %s): %s; use `shield unlock` or migrate the vault", info.Version, compatibility, info.Reason)
+			return fmt.Errorf("setup refused: vault already exists; use `shield unlock`, or `shield setup --force` to replace it")
 		}
-		return fmt.Errorf("setup refused: vault state is %s: %s", compatibility, info.Reason)
+		return fmt.Errorf("setup refused: vault state is %s", compatibility)
 	}
 	if reset && info.Exists {
-		fmt.Printf("Force setup will replace vault version %s. The daemon will preserve a recovery copy first.\n", info.Version)
+		fmt.Println("Force setup will replace the existing vault. The daemon will preserve a recovery copy first.")
 		if legacyKey := info.GetLegacyMasterKey(); compatibility == services.VaultLegacy && legacyKey.GetChecked() && !legacyKey.GetExists() {
 			fmt.Println("The old master key is unavailable; this backup is preserved, but it cannot be decrypted unless that key is recovered.")
 		}
@@ -117,8 +117,6 @@ func checkUnlock(info *shieldv1.InspectVaultResponse, requested core.UnlockMode)
 	}
 	compatibility := compatibilityNames[info.GetCompatibility()]
 	current := modeNames[info.GetUnlockMode()]
-	fmt.Printf("Found vault version %s (%s).\n", info.Version, compatibility)
-
 	keyShare, legacyKey := info.GetKeyShare(), info.GetLegacyMasterKey()
 	target := current
 	if requested != "" {
@@ -170,12 +168,11 @@ func unlock(ctx context.Context, create bool) error {
 	if err := connectDaemon(); err != nil {
 		return err
 	}
-	fmt.Println("Checking vault format and key availability…")
+	fmt.Println("Checking the vault and its keys…")
 	info, err := globalClient.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{})
 	if err != nil {
 		return fmt.Errorf("failed to inspect vault: %w", err)
 	}
-	fmt.Printf("Vault: %s\n", info.GetVaultPath())
 	if create {
 		err = checkSetup(info, reset)
 	} else {
@@ -237,13 +234,13 @@ func unlock(ctx context.Context, create bool) error {
 	}
 
 	fmt.Println("The daemon is deriving the vault key…")
-	var backupPath string
+	var backedUp bool
 	var mode shieldv1.UnlockMode
 	switch {
 	case reset:
 		var reply *shieldv1.ResetVaultResponse
 		reply, err = globalClient.vault.ResetVault(ctx, &shieldv1.ResetVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
-		backupPath, mode = reply.GetBackupPath(), reply.GetUnlockMode()
+		backedUp, mode = reply.GetBackedUp(), reply.GetUnlockMode()
 	case create:
 		var reply *shieldv1.InitializeVaultResponse
 		reply, err = globalClient.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
@@ -251,7 +248,7 @@ func unlock(ctx context.Context, create bool) error {
 	default:
 		var reply *shieldv1.UnlockVaultResponse
 		reply, err = globalClient.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
-		backupPath, mode = reply.GetBackupPath(), reply.GetUnlockMode()
+		backedUp, mode = reply.GetBackedUp(), reply.GetUnlockMode()
 	}
 	if err != nil {
 		return fmt.Errorf("unlock failed: %w", err)
@@ -268,8 +265,8 @@ func unlock(ctx context.Context, create bool) error {
 	if create {
 		fmt.Println("The vault is locked. Run `shield unlock` and enter your PIN to confirm it.")
 	}
-	if backupPath != "" {
-		fmt.Printf("Previous vault backup: %s\n", backupPath)
+	if backedUp {
+		fmt.Println("The previous vault was kept as a backup (see `shield backup list`).")
 	}
 	if pinTooShort[modeNames[mode]] {
 		fmt.Printf("Warning: this PIN is shorter than what is now required for %s mode.\n", modeNames[mode])

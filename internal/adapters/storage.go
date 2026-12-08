@@ -3,6 +3,7 @@ package adapters
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -139,36 +140,30 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-func (s *FileStorage) ValidateVault() error {
+func (s *FileStorage) CheckHealth() (core.VaultHealth, error) {
+	var health core.VaultHealth
 	info, err := os.Stat(s.vaultPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return health, core.ErrVaultFileNotExists
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return core.ErrVaultFileNotExists
-		}
+		return health, err
 	}
-	if info.Size() <= 19 {
-		return core.ErrVaultFileCorrupted
-	}
-
-	if info.Mode().Type().Perm() != 0o600 {
-		return core.ErrInvalidVaultPermissions
-	}
+	health.SizeOK = info.Size() > 19
+	health.PermissionsOK = info.Mode().Perm() == 0o600
 
 	file, err := os.Open(s.vaultPath)
 	if err != nil {
-		return err
+		return health, err
 	}
 	defer file.Close()
-
-	magicBytes := make([]byte, 4)
-	if _, err := file.Read(magicBytes); err != nil {
-		return err
+	magic := make([]byte, len(MagicBytes))
+	_, err = io.ReadFull(file, magic)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return health, err
 	}
-	if !bytes.Equal(magicBytes, MagicBytes) {
-		return core.ErrInvalidMagic
-	}
-
-	return nil
+	health.FormatOK = bytes.Equal(magic, MagicBytes)
+	return health, nil
 }
 
 func (s *FileStorage) GetVaultSize() int64 {

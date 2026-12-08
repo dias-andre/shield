@@ -46,12 +46,11 @@ var backupListCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to list backups: %w", err)
 		}
-		fmt.Printf("Backup directory: %s\n", reply.GetDirectory())
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tCREATED\tREASON\tFORMAT\tMODE")
+		fmt.Fprintln(w, "NAME\tCREATED\tREASON\tMODE")
 		for _, b := range reply.GetBackups() {
 			created := time.Unix(b.GetCreatedAtUnix(), 0).Format("2006-01-02 15:04:05")
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", b.GetName(), created, b.GetReason(), b.GetVersion(), modeNames[b.GetUnlockMode()])
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", b.GetName(), created, b.GetReason(), modeNames[b.GetUnlockMode()])
 		}
 		return w.Flush()
 	},
@@ -86,8 +85,8 @@ var backupRestoreCmd = &cobra.Command{
 			return fmt.Errorf("restore failed: %w", err)
 		}
 		fmt.Println("Vault restored. Run `shield unlock` to open it.")
-		if previous := reply.GetPreviousBackupPath(); previous != "" {
-			fmt.Printf("Replaced vault preserved at: %s\n", previous)
+		if reply.GetPreviousBackedUp() {
+			fmt.Println("The replaced vault was kept as a backup (see `shield backup list`).")
 		}
 		return nil
 	},

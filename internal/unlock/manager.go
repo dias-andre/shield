@@ -123,7 +123,7 @@ func (m *Manager) Create(pin []byte, mode core.UnlockMode) (*Result, error) {
 		return nil, err
 	}
 	if info.Compatibility != services.VaultAbsent {
-		return nil, fmt.Errorf("cannot initialize vault: %s (version %s): %s", info.Compatibility, info.Version, info.Reason)
+		return nil, fmt.Errorf("cannot initialize vault: %s", info.Compatibility)
 	}
 	if err := core.ValidatePIN(pin, m.modeOrDefault(mode)); err != nil {
 		return nil, err
@@ -179,7 +179,7 @@ func (m *Manager) Unlock(pin []byte, requested core.UnlockMode) (*Result, error)
 	case info.Compatibility.NeedsMigration():
 		return m.migrate(info, pin, requested)
 	}
-	return nil, fmt.Errorf("cannot open vault %s (%s): %s", info.Version, info.Compatibility, info.Reason)
+	return nil, fmt.Errorf("cannot open the vault (%s): %s", info.Compatibility, info.Reason)
 }
 
 func (m *Manager) unlockCurrent(info services.VaultInfo, pin []byte, requested core.UnlockMode) (*Result, error) {
@@ -294,7 +294,7 @@ func (m *Manager) Export(pin, exportPIN []byte) ([]byte, error) {
 	case info.Compatibility == services.VaultAbsent:
 		return nil, fmt.Errorf("no vault exists; initialize it first")
 	case info.Compatibility != services.VaultCompatible:
-		return nil, fmt.Errorf("cannot export vault %s (%s): unlock it first so that it is migrated to the current format", info.Version, info.Compatibility)
+		return nil, fmt.Errorf("cannot export the vault (%s): unlock it first so that it is migrated to the current format", info.Compatibility)
 	}
 	// The copy has no second factor, so its PIN must be strong enough alone.
 	if err := core.ValidatePIN(exportPIN, core.UnlockModePIN); err != nil {
@@ -310,6 +310,13 @@ func (m *Manager) Export(pin, exportPIN []byte) ([]byte, error) {
 		return nil, err
 	}
 	return m.vault.SealCurrent(opened.Vault, header, exportPIN, nil)
+}
+
+// ExportRaw returns the encrypted file as it is.
+func (m *Manager) ExportRaw() ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.vault.Load()
 }
 
 // Backup is a preserved copy of the vault and how it is protected.

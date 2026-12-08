@@ -23,8 +23,8 @@ By default the copy is re-encrypted so that it opens with a PIN alone, with no
 key from this machine's keyring. You are asked for the PIN of this vault and for
 a new PIN for the copy (at least 15 characters, because it is then the only
 protection). This vault is left unchanged, and the copy is a separate vault.
-To use it elsewhere, copy it to the vault path of that machine's daemon (shown by
-'shield setup') and run 'shield unlock'.
+To use it elsewhere, copy it to the vault path of that machine's daemon (see the
+README) and run 'shield unlock'.
 
 --raw copies the encrypted file as it is, without asking for a PIN. A vault in
 keyring mode cannot be opened from that copy without this machine's keyring key.
@@ -45,8 +45,9 @@ keyring mode cannot be opened from that copy without this machine's keyring key.
 		if err != nil {
 			return fmt.Errorf("resolve destination: %w", err)
 		}
-		if dest == info.GetVaultPath() {
-			return errors.New("the destination is the vault itself")
+		// Refuse before asking for a PIN; creating the file checks again.
+		if _, err := os.Lstat(dest); err == nil {
+			return fmt.Errorf("%s already exists: choose another file or remove it first", dest)
 		}
 		if exportVaultRaw {
 			return exportVaultAsIs(cmd, info, dest)
@@ -56,11 +57,11 @@ keyring mode cannot be opened from that copy without this machine's keyring key.
 }
 
 func exportVaultAsIs(cmd *cobra.Command, info *shieldv1.InspectVaultResponse, dest string) error {
-	data, err := os.ReadFile(info.GetVaultPath())
+	reply, err := globalClient.vault.ExportVault(cmd.Context(), &shieldv1.ExportVaultRequest{Raw: true})
 	if err != nil {
-		return fmt.Errorf("read the vault: %w", err)
+		return fmt.Errorf("export failed: %w", err)
 	}
-	if err := writeExportFile(dest, data); err != nil {
+	if err := writeExportFile(dest, reply.GetData()); err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Copied the encrypted vault to %s\n", dest)
@@ -73,7 +74,7 @@ func exportVaultAsIs(cmd *cobra.Command, info *shieldv1.InspectVaultResponse, de
 
 func exportVaultPortable(cmd *cobra.Command, info *shieldv1.InspectVaultResponse, dest string) error {
 	if compatibilityNames[info.GetCompatibility()].NeedsMigration() || info.GetUnlockMode() == shieldv1.UnlockMode_UNLOCK_MODE_UNSPECIFIED {
-		return fmt.Errorf("this vault (%s) is in an older format: run `shield unlock` to migrate it first, or use --raw", info.GetVersion())
+		return errors.New("this vault is in an older format: run `shield unlock` to migrate it first, or use --raw")
 	}
 	pin, err := readPIN("PIN of this vault: ")
 	if err != nil {

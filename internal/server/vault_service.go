@@ -50,15 +50,12 @@ func (v *vaultService) InspectVault(ctx context.Context, _ *shieldv1.InspectVaul
 	}
 	return &shieldv1.InspectVaultResponse{
 		Exists:            inspection.Vault.Exists,
-		Version:           inspection.Vault.Version,
 		Compatibility:     compatibilityToProto[inspection.Vault.Compatibility],
-		Reason:            inspection.Vault.Reason,
 		KeyShare:          keyStatusToProto(inspection.KeyShare),
 		LegacyMasterKey:   keyStatusToProto(inspection.LegacyMasterKey),
 		UnlockMode:        modeToProto[inspection.Vault.Mode],
 		Suite:             inspection.Vault.Suite,
 		DefaultUnlockMode: modeToProto[inspection.DefaultMode],
-		VaultPath:         s.path,
 	}, nil
 }
 
@@ -75,7 +72,7 @@ func (v *vaultService) ResetVault(ctx context.Context, req *shieldv1.ResetVaultR
 	if err != nil {
 		return nil, err
 	}
-	return &shieldv1.ResetVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
+	return &shieldv1.ResetVaultResponse{BackedUp: result.BackupPath != "", UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
 func (v *vaultService) UnlockVault(ctx context.Context, req *shieldv1.UnlockVaultRequest) (*shieldv1.UnlockVaultResponse, error) {
@@ -83,7 +80,7 @@ func (v *vaultService) UnlockVault(ctx context.Context, req *shieldv1.UnlockVaul
 	if err != nil {
 		return nil, err
 	}
-	return &shieldv1.UnlockVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
+	return &shieldv1.UnlockVaultResponse{BackedUp: result.BackupPath != "", UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
 func (v *vaultService) LockVault(_ context.Context, _ *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
@@ -95,7 +92,7 @@ func (v *vaultService) LockVault(_ context.Context, _ *shieldv1.LockVaultRequest
 func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaultRequest) (*shieldv1.ExportVaultResponse, error) {
 	defer clear(req.GetPin())
 	defer clear(req.GetExportPin())
-	if len(req.GetPin()) == 0 || len(req.GetExportPin()) == 0 {
+	if !req.GetRaw() && (len(req.GetPin()) == 0 || len(req.GetExportPin()) == 0) {
 		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
 	}
 	s := v.session
@@ -103,7 +100,13 @@ func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaul
 	// the vault is locked or unlocked; a read lock keeps writes out meanwhile.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	data, err := s.manager.Export(req.GetPin(), req.GetExportPin())
+	var data []byte
+	var err error
+	if req.GetRaw() {
+		data, err = s.manager.ExportRaw()
+	} else {
+		data, err = s.manager.Export(req.GetPin(), req.GetExportPin())
+	}
 	switch {
 	case errors.Is(err, services.ErrDecryptionFailed):
 		return nil, status.Error(codes.Unauthenticated, err.Error())
@@ -113,6 +116,20 @@ func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaul
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return &shieldv1.ExportVaultResponse{Data: data}, nil
+}
+
+func (v *vaultService) VerifyVault(context.Context, *shieldv1.VerifyVaultRequest) (*shieldv1.VerifyVaultResponse, error) {
+	s := v.session
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	health, err := s.vaultService.CheckVaultHealth()
+	switch {
+	case errors.Is(err, core.ErrVaultFileNotExists):
+		return nil, status.Error(codes.FailedPrecondition, "no vault exists; run `shield setup` first")
+	case err != nil:
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &shieldv1.VerifyVaultResponse{SizeOk: health.SizeOK, FormatOk: health.FormatOK, PermissionsOk: health.PermissionsOK}, nil
 }
 
 // open validates the request, runs the operation, maps its failure to a status

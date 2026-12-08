@@ -22,9 +22,11 @@ service VaultService {
   // LockVault locks the vault.
   rpc LockVault(LockVaultRequest) returns (LockVaultResponse);
   // ExportVault returns a copy of the vault protected by export_pin alone, so it
-  // opens on any machine without this one's keyring. The vault on disk, its key
+  // opens on any machine without this one's keyring, or the file as it is. The vault on disk, its key
   // share and the unlocked state are left as they are.
   rpc ExportVault(ExportVaultRequest) returns (ExportVaultResponse);
+  // VerifyVault checks the vault file without opening it.
+  rpc VerifyVault(VerifyVaultRequest) returns (VerifyVaultResponse);
 }
 
 enum VaultCompatibility {
@@ -57,21 +59,27 @@ message KeyStatus {
 
 message InspectVaultRequest {}
 
+message VerifyVaultRequest {}
+
+message VerifyVaultResponse {
+  bool size_ok = 1;
+  bool format_ok = 2;
+  // The file is readable and writable by its owner only.
+  bool permissions_ok = 3;
+}
+
+// The format version and the location of the vault are internal to the daemon.
 message InspectVaultResponse {
   bool exists = 1;
-  string version = 2;
-  VaultCompatibility compatibility = 3;
-  string reason = 4;
-  KeyStatus key_share = 5;
+  VaultCompatibility compatibility = 2;
+  KeyStatus key_share = 3;
   // Only checked for legacy vaults. The valid field is not set.
-  KeyStatus legacy_master_key = 6;
+  KeyStatus legacy_master_key = 4;
   // Mode of the existing vault, unspecified when there is none.
-  UnlockMode unlock_mode = 7;
-  string suite = 8;
+  UnlockMode unlock_mode = 5;
+  string suite = 6;
   // Mode the daemon is configured to use for new vaults.
-  UnlockMode default_unlock_mode = 9;
-  // File this request refers to.
-  string vault_path = 10;
+  UnlockMode default_unlock_mode = 7;
 }
 
 message InitializeVaultRequest {
@@ -91,8 +99,8 @@ message ResetVaultRequest {
 }
 
 message ResetVaultResponse {
-  // Empty when there was no previous vault.
-  string backup_path = 1;
+  // Set when there was a previous vault, now kept as a backup.
+  bool backed_up = 1;
   UnlockMode unlock_mode = 2;
 }
 
@@ -103,8 +111,8 @@ message UnlockVaultRequest {
 }
 
 message UnlockVaultResponse {
-  // Set only when a migration or mode change preserved the original file.
-  string backup_path = 1;
+  // Set when a migration or mode change kept the original file as a backup.
+  bool backed_up = 1;
   UnlockMode unlock_mode = 2;
 }
 
@@ -117,9 +125,11 @@ message ExportVaultRequest {
   bytes pin = 1;
   // PIN that protects the copy as its only factor.
   bytes export_pin = 2;
+  // Return the encrypted file unchanged. The PINs are not used.
+  bool raw = 3;
 }
 
 message ExportVaultResponse {
-  // The encrypted vault file, in the current format and in PIN mode.
+  // The encrypted vault file; in the current format and PIN mode unless raw.
   bytes data = 1;
 }

@@ -143,7 +143,7 @@ func TestExportVaultAgainstDaemon(t *testing.T) {
 		}
 
 		_, err = runExportVault(t, home)
-		wantError(t, err, "the vault itself")
+		wantError(t, err, "already exists")
 		if after, _ := os.ReadFile(home); string(after) != string(original) {
 			t.Fatal("the vault was modified")
 		}
