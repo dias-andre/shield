@@ -6,33 +6,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"github.com/dias-andre/shield/internal/adapters"
 	"github.com/dias-andre/shield/internal/config"
-	"github.com/dias-andre/shield/internal/migrations"
+	"github.com/dias-andre/shield/internal/keystore/keystoretest"
 	"github.com/dias-andre/shield/internal/server"
 	"github.com/dias-andre/shield/internal/services"
+	"github.com/dias-andre/shield/internal/unlock"
 )
-
-type memoryKeyStore struct {
-	mu  sync.Mutex
-	key []byte
-}
-
-func (m *memoryKeyStore) GetKey() ([]byte, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]byte(nil), m.key...), nil
-}
-
-func (m *memoryKeyStore) SaveKey(key []byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.key = append([]byte(nil), key...)
-	return nil
-}
 
 // Start serves a locked daemon with no vault until the test ends. It returns a
 // directory to use as XDG_RUNTIME_DIR and the path of the socket inside it.
@@ -51,9 +33,9 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 	encryptor := adapters.NewAESEncryptor()
 	vault := services.NewVaultService(encryptor, adapters.NewFileSystemStorage(vaultPath))
 	session := server.NewSession(server.SessionConfig{
-		BackupSystem:     adapters.NewLocalFileBackup(filepath.Join(dataDir, ".snapshots"), encryptor, 1),
-		VaultService:     vault,
-		MigrationManager: migrations.NewManager(&vault, &memoryKeyStore{}, nil),
+		BackupSystem:  adapters.NewLocalFileBackup(filepath.Join(dataDir, ".snapshots"), encryptor, 1),
+		VaultService:  vault,
+		UnlockManager: unlock.NewManager(&vault, &keystoretest.Memory{}, nil, unlock.Options{}),
 		Config: &config.Config{
 			Vault:  config.VaultConfig{StorageDir: vaultPath},
 			Daemon: config.DaemonConfig{UnlockCacheMinutes: 15},

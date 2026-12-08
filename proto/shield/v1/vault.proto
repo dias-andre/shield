@@ -12,7 +12,8 @@ service VaultService {
   rpc InitializeVault(InitializeVaultRequest) returns (InitializeVaultResponse);
   // ResetVault replaces the vault with an empty one, preserving a backup.
   rpc ResetVault(ResetVaultRequest) returns (ResetVaultResponse);
-  // UnlockVault opens the vault, migrating older formats when needed.
+  // UnlockVault opens the vault, migrating older formats when needed. It checks
+  // the PIN even if the vault is already unlocked.
   rpc UnlockVault(UnlockVaultRequest) returns (UnlockVaultResponse);
   rpc LockVault(LockVaultRequest) returns (LockVaultResponse);
 }
@@ -25,6 +26,14 @@ enum VaultCompatibility {
   VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED = 4;
   VAULT_COMPATIBILITY_UNSUPPORTED_VERSION = 5;
   VAULT_COMPATIBILITY_INVALID = 6;
+}
+
+// UnlockMode is the set of factors that opens a vault.
+enum UnlockMode {
+  UNLOCK_MODE_UNSPECIFIED = 0;
+  UNLOCK_MODE_PIN = 1;
+  // PIN plus a key share kept in the OS keyring.
+  UNLOCK_MODE_KEYRING = 2;
 }
 
 // KeyStatus describes a secret held in the OS Secret Service.
@@ -46,30 +55,45 @@ message InspectVaultResponse {
   KeyStatus key_share = 5;
   // Only checked for legacy vaults. The valid field is not set.
   KeyStatus legacy_master_key = 6;
+  // Mode of the existing vault, unspecified when there is none.
+  UnlockMode unlock_mode = 7;
+  string suite = 8;
+  // Mode the daemon is configured to use for new vaults.
+  UnlockMode default_unlock_mode = 9;
 }
 
 message InitializeVaultRequest {
   bytes pin = 1;
+  // Unspecified selects the configured default.
+  UnlockMode unlock_mode = 2;
 }
 
-message InitializeVaultResponse {}
+message InitializeVaultResponse {
+  UnlockMode unlock_mode = 1;
+}
 
 message ResetVaultRequest {
   bytes pin = 1;
+  // Unspecified selects the configured default.
+  UnlockMode unlock_mode = 2;
 }
 
 message ResetVaultResponse {
   // Empty when there was no previous vault.
   string backup_path = 1;
+  UnlockMode unlock_mode = 2;
 }
 
 message UnlockVaultRequest {
   bytes pin = 1;
+  // Unspecified keeps the vault's mode. A different mode re-encrypts the vault.
+  UnlockMode unlock_mode = 2;
 }
 
 message UnlockVaultResponse {
-  // Set only when a migration preserved the original file.
+  // Set only when a migration or mode change preserved the original file.
   string backup_path = 1;
+  UnlockMode unlock_mode = 2;
 }
 
 message LockVaultRequest {}

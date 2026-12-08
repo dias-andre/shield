@@ -10,11 +10,13 @@ import (
 
 	"github.com/dias-andre/shield/internal/adapters"
 	"github.com/dias-andre/shield/internal/config"
+	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/keystore"
-	"github.com/dias-andre/shield/internal/migrations"
 	"github.com/dias-andre/shield/internal/server"
 	"github.com/dias-andre/shield/internal/services"
+	"github.com/dias-andre/shield/internal/unlock"
 	"github.com/dias-andre/shield/internal/utils"
+	"github.com/dias-andre/shield/internal/vaultcrypto"
 )
 
 func getHostSession() *server.Session {
@@ -27,6 +29,7 @@ func getHostSession() *server.Session {
 	cfg, err := config.LoadConfig(configDir)
 	if err != nil {
 		slog.Error("failed to parse configuration file, check config.toml", "directory", configDir, "error", err)
+		os.Exit(1)
 	}
 	slog.Info("configuration loaded")
 	vaultPath, err := utils.GetDataPath()
@@ -44,14 +47,22 @@ func getHostSession() *server.Session {
 	encryptor := adapters.NewAESEncryptor()
 	backup := adapters.NewLocalFileBackup(backupPath, encryptor, uint8(cfg.Backup.MaxKeep))
 	service := services.NewVaultService(encryptor, storage)
-	keyShare := keystore.Item{Store: keystore.NewSecretService(""), Name: keystore.LegacyShareName}
-	migrationManager := migrations.NewManager(&service, keyShare, keystore.LegacyMasterKey{})
+	suite, err := vaultcrypto.ByName(cfg.Crypto.Suite)
+	if err != nil {
+		slog.Error("invalid encryption suite", "error", err)
+		os.Exit(1)
+	}
+	manager := unlock.NewManager(&service,
+		keystore.NewSecretService(cfg.Unlock.KeyringCollection),
+		keystore.LegacyMasterKey{},
+		unlock.Options{DefaultMode: core.UnlockMode(cfg.Unlock.Mode), Suite: suite},
+	)
 
 	host := server.NewSession(server.SessionConfig{
-		BackupSystem:     backup,
-		VaultService:     service,
-		MigrationManager: migrationManager,
-		Config:           cfg,
+		BackupSystem:  backup,
+		VaultService:  service,
+		UnlockManager: manager,
+		Config:        cfg,
 	})
 	return host
 }

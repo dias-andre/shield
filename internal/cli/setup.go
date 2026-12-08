@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/services"
 	"github.com/spf13/cobra"
@@ -39,8 +40,97 @@ var readPIN = func(prompt string) ([]byte, error) {
 
 var setupForce bool
 
+var modeNames = map[shieldv1.UnlockMode]core.UnlockMode{
+	shieldv1.UnlockMode_UNLOCK_MODE_PIN:     core.UnlockModePIN,
+	shieldv1.UnlockMode_UNLOCK_MODE_KEYRING: core.UnlockModeKeyring,
+}
+
+var modeValues = map[core.UnlockMode]shieldv1.UnlockMode{
+	core.UnlockModePIN:     shieldv1.UnlockMode_UNLOCK_MODE_PIN,
+	core.UnlockModeKeyring: shieldv1.UnlockMode_UNLOCK_MODE_KEYRING,
+}
+
+var modeDescriptions = map[core.UnlockMode]string{
+	core.UnlockModePIN:     "pin (the PIN is the only protection of the vault file, so use a long passphrase)",
+	core.UnlockModeKeyring: "keyring (PIN plus a key kept in the Secret Service)",
+}
+
+// checkSetup refuses a setup that cannot succeed before asking for a PIN.
+func checkSetup(info *shieldv1.InspectVaultResponse, requested core.UnlockMode, reset bool) error {
+	compatibility := compatibilityNames[info.GetCompatibility()]
+	if !reset && compatibility != services.VaultAbsent {
+		if info.Exists {
+			return fmt.Errorf("setup refused: vault already exists (version %s, status %s): %s; use `shield unlock` or migrate the vault", info.Version, compatibility, info.Reason)
+		}
+		return fmt.Errorf("setup refused: vault state is %s: %s", compatibility, info.Reason)
+	}
+	mode := requested
+	if mode == "" {
+		mode = modeNames[info.GetDefaultUnlockMode()]
+	}
+	// An existing PIN vault is inspected without touching the keyring, so the
+	// daemon reports keyring problems when it creates the key.
+	if keyShare := info.GetKeyShare(); mode == core.UnlockModeKeyring && keyShare.GetError() != "" {
+		return fmt.Errorf("cannot access the Secret Service: %s (set %s=%s to create a vault protected only by a PIN)", keyShare.GetError(), core.EnvUnlockMode, core.UnlockModePIN)
+	}
+	if reset && info.Exists {
+		fmt.Printf("Force setup will replace vault version %s. The daemon will preserve a recovery copy first.\n", info.Version)
+		if legacyKey := info.GetLegacyMasterKey(); compatibility == services.VaultLegacy && legacyKey.GetChecked() && !legacyKey.GetExists() {
+			fmt.Println("The old master key is unavailable; this backup is preserved, but it cannot be decrypted unless that key is recovered.")
+		}
+	}
+	fmt.Printf("Unlock mode: %s.\n", modeDescriptions[mode])
+	return nil
+}
+
+// checkUnlock explains what unlocking will do and refuses what cannot succeed.
+func checkUnlock(info *shieldv1.InspectVaultResponse, requested core.UnlockMode) error {
+	if !info.Exists {
+		return fmt.Errorf("no vault exists; run `shield setup` first")
+	}
+	compatibility := compatibilityNames[info.GetCompatibility()]
+	current := modeNames[info.GetUnlockMode()]
+	fmt.Printf("Found vault version %s (%s).\n", info.Version, compatibility)
+
+	keyShare, legacyKey := info.GetKeyShare(), info.GetLegacyMasterKey()
+	migrating := compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration
+	needsKeyring := compatibility == services.VaultCompatible && current == core.UnlockModeKeyring ||
+		migrating && requested != core.UnlockModePIN
+	if needsKeyring && keyShare.GetError() != "" {
+		return fmt.Errorf("cannot access the Secret Service key share: %s", keyShare.GetError())
+	}
+
+	switch compatibility {
+	case services.VaultCompatible:
+		if needsKeyring && !keyShare.GetValid() {
+			return fmt.Errorf("the keyring key of this vault is missing or invalid; it cannot be unlocked with this keyring")
+		}
+		if requested != "" && requested != current {
+			fmt.Printf("%s=%s: the vault will be re-encrypted from %s to %s mode; the current file is kept as a backup.\n", core.EnvUnlockMode, requested, current, requested)
+		}
+	case services.VaultLegacy:
+		if !legacyKey.GetChecked() {
+			return fmt.Errorf("cannot inspect the legacy master key; the daemon has no legacy keyring adapter")
+		}
+		if legacyKey.GetError() != "" {
+			return fmt.Errorf("cannot migrate this vault without reading the legacy master key: %s", legacyKey.GetError())
+		}
+		if !legacyKey.GetExists() {
+			return fmt.Errorf("cannot migrate this vault: the legacy master key is unavailable")
+		}
+		fmt.Println("Legacy master key found in Secret Service; unlock will migrate this vault.")
+	case services.VaultPINMigration:
+		fmt.Println("Unlock will migrate this vault to the current protection.")
+	}
+	return nil
+}
+
 func unlock(ctx context.Context, create bool) error {
 	reset := create && setupForce
+	requested, err := core.ParseUnlockMode(os.Getenv(core.EnvUnlockMode))
+	if err != nil {
+		return fmt.Errorf("%s: %w", core.EnvUnlockMode, err)
+	}
 	if create {
 		fmt.Println("Starting Shield vault setup…")
 	} else {
@@ -49,79 +139,22 @@ func unlock(ctx context.Context, create bool) error {
 	if err := connectDaemon(); err != nil {
 		return err
 	}
-	fmt.Println("Checking vault format and Secret Service key availability…")
+	fmt.Println("Checking vault format and key availability…")
 	info, err := globalClient.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{})
 	if err != nil {
 		return fmt.Errorf("failed to inspect vault: %w", err)
 	}
-	compatibility := compatibilityNames[info.GetCompatibility()]
-	keyShare, legacyKey := info.GetKeyShare(), info.GetLegacyMasterKey()
 	if create {
-		if !reset && compatibility != services.VaultAbsent {
-			if info.Exists {
-				return fmt.Errorf("setup refused: vault already exists (version %s, status %s): %s; use `shield unlock` or migrate the vault", info.Version, compatibility, info.Reason)
-			}
-			return fmt.Errorf("setup refused: vault state is %s: %s", compatibility, info.Reason)
-		}
-		if !keyShare.GetChecked() {
-			return fmt.Errorf("cannot inspect Secret Service; start the daemon in your desktop session and try again")
-		}
-		if keyShare.GetError() != "" {
-			return fmt.Errorf("cannot inspect Secret Service key-a: %s", keyShare.GetError())
-		}
-		if reset && info.Exists {
-			fmt.Printf("Force setup will replace vault version %s. The daemon will preserve a recovery copy first.\n", info.Version)
-			if compatibility == services.VaultLegacy && legacyKey.GetChecked() && !legacyKey.GetExists() {
-				fmt.Println("The old master key is unavailable; this backup is preserved, but it cannot be decrypted unless that key is recovered.")
-			}
-		}
-		if keyShare.GetExists() {
-			if keyShare.GetValid() {
-				if reset {
-					fmt.Println("Found a valid Secret Service key share (key-a); force setup will back it up and create a new one.")
-				} else {
-					fmt.Println("Found a valid Secret Service key share (key-a); setup will reuse it.")
-				}
-			} else {
-				fmt.Println("Found an invalid Secret Service key-a; the daemon will replace it while creating the new vault.")
-			}
-		} else if keyShare.GetChecked() && keyShare.GetError() == "" {
-			fmt.Println("No Secret Service key share found; the daemon will create key-a during setup.")
-		} else if keyShare.GetError() != "" {
-			fmt.Printf("Could not inspect Secret Service key-a: %s\n", keyShare.GetError())
-		}
-	} else if !info.Exists {
-		return fmt.Errorf("no vault exists; run `shield setup` first")
+		err = checkSetup(info, requested, reset)
 	} else {
-		fmt.Printf("Found vault version %s (%s).\n", info.Version, compatibility)
-		if !keyShare.GetChecked() {
-			return fmt.Errorf("cannot access the Secret Service key share; the daemon has no keyring adapter")
-		}
-		if keyShare.GetError() != "" {
-			return fmt.Errorf("cannot access the Secret Service key share: %s", keyShare.GetError())
-		}
-		if compatibility == services.VaultLegacy {
-			if !legacyKey.GetChecked() {
-				return fmt.Errorf("cannot inspect the legacy master key; the daemon has no legacy keyring adapter")
-			}
-			if legacyKey.GetExists() {
-				fmt.Println("Legacy master key found in Secret Service; it can be used for migration.")
-			} else if legacyKey.GetError() != "" {
-				fmt.Printf("Could not inspect legacy master key: %s\n", legacyKey.GetError())
-				return fmt.Errorf("cannot migrate this vault without reading the legacy master key")
-			} else {
-				fmt.Println("Legacy master key was not found in Secret Service.")
-				return fmt.Errorf("cannot migrate this vault: the legacy master key is unavailable")
-			}
-			fmt.Println("Unlock will migrate this vault to the hybrid PIN + Secret Service format.")
-		} else if compatibility == services.VaultPINMigration {
-			fmt.Println("Unlock will add the Secret Service key share and migrate this vault to the hybrid format.")
-		} else if compatibility == services.VaultCompatible && !keyShare.GetValid() {
-			return fmt.Errorf("required Secret Service key share key-a is missing; the vault cannot be unlocked with this keyring")
-		}
+		err = checkUnlock(info, requested)
 	}
+	if err != nil {
+		return err
+	}
+
 	if reset {
-		fmt.Fprint(os.Stderr, "This replaces the active vault with an empty one; the old files will be preserved as backups. Type RESET to continue: ")
+		fmt.Fprint(os.Stderr, "This replaces the active vault with an empty one; the old file will be preserved as a backup. Type RESET to continue: ")
 		answer, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
 		if readErr != nil {
 			return fmt.Errorf("failed to read reset confirmation: %w", readErr)
@@ -130,12 +163,14 @@ func unlock(ctx context.Context, create bool) error {
 			return fmt.Errorf("force setup cancelled")
 		}
 	}
+	compatibility := compatibilityNames[info.GetCompatibility()]
+	migrating := compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration
 	pin, err := readPIN("PIN: ")
 	if err != nil {
 		return fmt.Errorf("failed to read PIN: %w", err)
 	}
 	defer clear(pin)
-	if create || compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration {
+	if create || migrating {
 		confirmation, err := readPIN("Confirm PIN: ")
 		if err != nil {
 			clear(confirmation)
@@ -147,39 +182,38 @@ func unlock(ctx context.Context, create bool) error {
 			return fmt.Errorf("PINs do not match")
 		}
 	}
-	if reset {
-		fmt.Println("The daemon is preserving the old vault, replacing key-a, and creating a fresh vault…")
-	} else if create {
-		fmt.Println("The daemon is creating key-a and encrypting the new vault…")
-	} else if compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration {
-		fmt.Println("The daemon is migrating and validating your vault; the original will be backed up…")
-	} else {
-		fmt.Println("The daemon is deriving the vault key and unlocking…")
-	}
+
+	fmt.Println("The daemon is deriving the vault key…")
 	var backupPath string
-	if reset {
+	var mode shieldv1.UnlockMode
+	switch {
+	case reset:
 		var reply *shieldv1.ResetVaultResponse
-		reply, err = globalClient.vault.ResetVault(ctx, &shieldv1.ResetVaultRequest{Pin: pin})
-		backupPath = reply.GetBackupPath()
-	} else if create {
-		_, err = globalClient.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin})
-	} else {
-		_, err = globalClient.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin})
+		reply, err = globalClient.vault.ResetVault(ctx, &shieldv1.ResetVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
+		backupPath, mode = reply.GetBackupPath(), reply.GetUnlockMode()
+	case create:
+		var reply *shieldv1.InitializeVaultResponse
+		reply, err = globalClient.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
+		mode = reply.GetUnlockMode()
+	default:
+		var reply *shieldv1.UnlockVaultResponse
+		reply, err = globalClient.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin, UnlockMode: modeValues[requested]})
+		backupPath, mode = reply.GetBackupPath(), reply.GetUnlockMode()
 	}
 	if err != nil {
 		return fmt.Errorf("unlock failed: %w", err)
 	}
-	if reset {
-		fmt.Println("A fresh vault has been created and unlocked.")
-		if backupPath != "" {
-			fmt.Printf("Previous vault backup: %s (key-a backup, if present: %s.key-a)\n", backupPath, backupPath)
-		}
-	} else if create {
-		fmt.Println("Vault initialized and unlocked. A Secret Service key share protects it together with your PIN.")
-	} else if compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration {
-		fmt.Printf("Vault migrated from version %s to the hybrid format and unlocked.\n", info.Version)
-	} else {
-		fmt.Println("Vault unlocked.")
+
+	switch {
+	case reset:
+		fmt.Printf("A fresh vault has been created and unlocked (%s mode).\n", modeNames[mode])
+	case create:
+		fmt.Printf("Vault initialized and unlocked (%s mode).\n", modeNames[mode])
+	default:
+		fmt.Printf("Vault unlocked (%s mode).\n", modeNames[mode])
+	}
+	if backupPath != "" {
+		fmt.Printf("Previous vault backup: %s\n", backupPath)
 	}
 	return nil
 }

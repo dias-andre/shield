@@ -38,7 +38,8 @@ type VaultServiceClient interface {
 	InitializeVault(ctx context.Context, in *InitializeVaultRequest, opts ...grpc.CallOption) (*InitializeVaultResponse, error)
 	// ResetVault replaces the vault with an empty one, preserving a backup.
 	ResetVault(ctx context.Context, in *ResetVaultRequest, opts ...grpc.CallOption) (*ResetVaultResponse, error)
-	// UnlockVault opens the vault, migrating older formats when needed.
+	// UnlockVault opens the vault, migrating older formats when needed. It checks
+	// the PIN even if the vault is already unlocked.
 	UnlockVault(ctx context.Context, in *UnlockVaultRequest, opts ...grpc.CallOption) (*UnlockVaultResponse, error)
 	LockVault(ctx context.Context, in *LockVaultRequest, opts ...grpc.CallOption) (*LockVaultResponse, error)
 }
@@ -113,7 +114,8 @@ type VaultServiceServer interface {
 	InitializeVault(context.Context, *InitializeVaultRequest) (*InitializeVaultResponse, error)
 	// ResetVault replaces the vault with an empty one, preserving a backup.
 	ResetVault(context.Context, *ResetVaultRequest) (*ResetVaultResponse, error)
-	// UnlockVault opens the vault, migrating older formats when needed.
+	// UnlockVault opens the vault, migrating older formats when needed. It checks
+	// the PIN even if the vault is already unlocked.
 	UnlockVault(context.Context, *UnlockVaultRequest) (*UnlockVaultResponse, error)
 	LockVault(context.Context, *LockVaultRequest) (*LockVaultResponse, error)
 	mustEmbedUnimplementedVaultServiceServer()

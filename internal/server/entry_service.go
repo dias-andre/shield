@@ -42,8 +42,8 @@ func (e *entryService) ListEntries(context.Context, *shieldv1.ListEntriesRequest
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
-	reply := &shieldv1.ListEntriesResponse{Entries: make([]*shieldv1.Entry, 0, len(s.vault.Entries))}
-	for name, entry := range s.vault.Entries {
+	reply := &shieldv1.ListEntriesResponse{Entries: make([]*shieldv1.Entry, 0, len(s.open.Vault.Entries))}
+	for name, entry := range s.open.Vault.Entries {
 		reply.Entries = append(reply.Entries, entryToProto(name, entry))
 	}
 	return reply, nil
@@ -56,7 +56,7 @@ func (e *entryService) GetEntry(_ context.Context, req *shieldv1.GetEntryRequest
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
-	entry, exists := s.vault.Entries[req.GetName()]
+	entry, exists := s.open.Vault.Entries[req.GetName()]
 	if !exists {
 		slog.Warn("entry lookup failed", "name", req.GetName())
 		return nil, errEntryNotFound(req.GetName())
@@ -79,7 +79,7 @@ func (e *entryService) CreateEntry(_ context.Context, req *shieldv1.CreateEntryR
 	}
 	slog.Info("creating SSH entry", "name", name)
 
-	if _, exists := s.vault.Entries[name]; exists {
+	if _, exists := s.open.Vault.Entries[name]; exists {
 		return nil, status.Error(codes.AlreadyExists, "name already exists")
 	}
 
@@ -94,10 +94,10 @@ func (e *entryService) CreateEntry(_ context.Context, req *shieldv1.CreateEntryR
 	}
 	clear(req.PrivateKey)
 
-	s.vault.Entries[name] = newEntry
-	if err := s.vaultService.SaveVault(s.vault, s.masterKey); err != nil {
-		delete(s.vault.Entries, name)
-		return nil, status.Errorf(codes.Internal, "failed to save vault: %v", err)
+	s.open.Vault.Entries[name] = newEntry
+	if err := s.save(); err != nil {
+		delete(s.open.Vault.Entries, name)
+		return nil, err
 	}
 	s.requestAsyncBackup()
 	slog.Info("SSH entry created", "name", name, "auth", authType)
@@ -112,16 +112,16 @@ func (e *entryService) RemoveEntry(_ context.Context, req *shieldv1.RemoveEntryR
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
-	entry, exists := s.vault.Entries[name]
+	entry, exists := s.open.Vault.Entries[name]
 	if !exists {
 		slog.Warn("entry removal requested for unknown entry", "name", name)
 		return nil, errEntryNotFound(name)
 	}
-	delete(s.vault.Entries, name)
-	if err := s.vaultService.SaveVault(s.vault, s.masterKey); err != nil {
-		s.vault.Entries[name] = entry
+	delete(s.open.Vault.Entries, name)
+	if err := s.save(); err != nil {
+		s.open.Vault.Entries[name] = entry
 		slog.Error("failed to remove entry", "name", name, "error", err)
-		return nil, status.Errorf(codes.Internal, "failed to save vault: %v", err)
+		return nil, err
 	}
 	s.requestAsyncBackup()
 	slog.Info("entry removed", "name", name)

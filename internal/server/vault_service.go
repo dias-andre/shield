@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
-	"github.com/dias-andre/shield/internal/migrations"
 	"github.com/dias-andre/shield/internal/services"
+	"github.com/dias-andre/shield/internal/unlock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -25,57 +26,61 @@ var compatibilityToProto = map[services.VaultCompatibility]shieldv1.VaultCompati
 	services.VaultInvalid:      shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_INVALID,
 }
 
+var modeToProto = map[core.UnlockMode]shieldv1.UnlockMode{
+	core.UnlockModePIN:     shieldv1.UnlockMode_UNLOCK_MODE_PIN,
+	core.UnlockModeKeyring: shieldv1.UnlockMode_UNLOCK_MODE_KEYRING,
+}
+
+var modeFromProto = map[shieldv1.UnlockMode]core.UnlockMode{
+	shieldv1.UnlockMode_UNLOCK_MODE_UNSPECIFIED: "",
+	shieldv1.UnlockMode_UNLOCK_MODE_PIN:         core.UnlockModePIN,
+	shieldv1.UnlockMode_UNLOCK_MODE_KEYRING:     core.UnlockModeKeyring,
+}
+
+func keyStatusToProto(k unlock.KeyStatus) *shieldv1.KeyStatus {
+	return &shieldv1.KeyStatus{Checked: k.Checked, Exists: k.Exists, Valid: k.Valid, Error: k.Error}
+}
+
 func (v *vaultService) InspectVault(context.Context, *shieldv1.InspectVaultRequest) (*shieldv1.InspectVaultResponse, error) {
-	var inspection migrations.Inspection
-	var err error
-	if v.session.migrationManager != nil {
-		inspection, err = v.session.migrationManager.Inspect()
-	} else {
-		inspection.Vault, err = v.session.vaultService.InspectVault()
-	}
+	inspection, err := v.session.manager.Inspect()
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	return &shieldv1.InspectVaultResponse{
-		Exists:        inspection.Vault.Exists,
-		Version:       inspection.Vault.Version,
-		Compatibility: compatibilityToProto[inspection.Vault.Compatibility],
-		Reason:        inspection.Vault.Reason,
-		KeyShare: &shieldv1.KeyStatus{
-			Checked: inspection.KeyShareChecked,
-			Exists:  inspection.KeyShareExists,
-			Valid:   inspection.KeyShareValid,
-			Error:   inspection.KeyShareError,
-		},
-		LegacyMasterKey: &shieldv1.KeyStatus{
-			Checked: inspection.LegacyMasterKeyChecked,
-			Exists:  inspection.LegacyMasterKeyExists,
-			Error:   inspection.LegacyMasterKeyError,
-		},
+		Exists:            inspection.Vault.Exists,
+		Version:           inspection.Vault.Version,
+		Compatibility:     compatibilityToProto[inspection.Vault.Compatibility],
+		Reason:            inspection.Vault.Reason,
+		KeyShare:          keyStatusToProto(inspection.KeyShare),
+		LegacyMasterKey:   keyStatusToProto(inspection.LegacyMasterKey),
+		UnlockMode:        modeToProto[inspection.Vault.Mode],
+		Suite:             inspection.Vault.Suite,
+		DefaultUnlockMode: modeToProto[inspection.DefaultMode],
 	}, nil
 }
 
 func (v *vaultService) InitializeVault(_ context.Context, req *shieldv1.InitializeVaultRequest) (*shieldv1.InitializeVaultResponse, error) {
-	if _, err := v.open(req.GetPin(), true, false); err != nil {
+	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Create)
+	if err != nil {
 		return nil, err
 	}
-	return &shieldv1.InitializeVaultResponse{}, nil
+	return &shieldv1.InitializeVaultResponse{UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
 func (v *vaultService) ResetVault(_ context.Context, req *shieldv1.ResetVaultRequest) (*shieldv1.ResetVaultResponse, error) {
-	backupPath, err := v.open(req.GetPin(), true, true)
+	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Reset)
 	if err != nil {
 		return nil, err
 	}
-	return &shieldv1.ResetVaultResponse{BackupPath: backupPath}, nil
+	return &shieldv1.ResetVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
 func (v *vaultService) UnlockVault(_ context.Context, req *shieldv1.UnlockVaultRequest) (*shieldv1.UnlockVaultResponse, error) {
-	backupPath, err := v.open(req.GetPin(), false, false)
+	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Unlock)
 	if err != nil {
 		return nil, err
 	}
-	return &shieldv1.UnlockVaultResponse{BackupPath: backupPath}, nil
+	return &shieldv1.UnlockVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
 func (v *vaultService) LockVault(context.Context, *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
@@ -83,18 +88,23 @@ func (v *vaultService) LockVault(context.Context, *shieldv1.LockVaultRequest) (*
 	return &shieldv1.LockVaultResponse{}, nil
 }
 
-// open rejects empty PINs and maps unlock failures to status codes. The PIN is
-// wiped by UnlockWithPIN.
-func (v *vaultService) open(pin []byte, create, reset bool) (string, error) {
+// open validates the request, runs the operation, maps its failure to a status
+// code and wipes the PIN. The mode of the returned result is safe to read.
+func (v *vaultService) open(pin []byte, requested shieldv1.UnlockMode, operation func([]byte, core.UnlockMode) (*unlock.Result, error)) (*unlock.Result, error) {
+	defer clear(pin)
 	if len(pin) == 0 {
-		return "", status.Error(codes.InvalidArgument, "PIN cannot be empty")
+		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
 	}
-	backupPath, err := v.session.UnlockWithPIN(pin, create, reset)
+	mode, known := modeFromProto[requested]
+	if !known {
+		return nil, status.Error(codes.InvalidArgument, "unknown unlock mode")
+	}
+	result, err := v.session.openWith(func() (*unlock.Result, error) { return operation(pin, mode) })
 	switch {
 	case errors.Is(err, services.ErrDecryptionFailed):
-		return "", status.Error(codes.Unauthenticated, err.Error())
+		return nil, status.Error(codes.Unauthenticated, err.Error())
 	case err != nil:
-		return "", status.Error(codes.FailedPrecondition, err.Error())
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	return backupPath, nil
+	return result, nil
 }

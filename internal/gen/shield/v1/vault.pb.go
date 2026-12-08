@@ -82,6 +82,57 @@ func (VaultCompatibility) EnumDescriptor() ([]byte, []int) {
 	return file_shield_v1_vault_proto_rawDescGZIP(), []int{0}
 }
 
+// UnlockMode is the set of factors that opens a vault.
+type UnlockMode int32
+
+const (
+	UnlockMode_UNLOCK_MODE_UNSPECIFIED UnlockMode = 0
+	UnlockMode_UNLOCK_MODE_PIN         UnlockMode = 1
+	// PIN plus a key share kept in the OS keyring.
+	UnlockMode_UNLOCK_MODE_KEYRING UnlockMode = 2
+)
+
+// Enum value maps for UnlockMode.
+var (
+	UnlockMode_name = map[int32]string{
+		0: "UNLOCK_MODE_UNSPECIFIED",
+		1: "UNLOCK_MODE_PIN",
+		2: "UNLOCK_MODE_KEYRING",
+	}
+	UnlockMode_value = map[string]int32{
+		"UNLOCK_MODE_UNSPECIFIED": 0,
+		"UNLOCK_MODE_PIN":         1,
+		"UNLOCK_MODE_KEYRING":     2,
+	}
+)
+
+func (x UnlockMode) Enum() *UnlockMode {
+	p := new(UnlockMode)
+	*p = x
+	return p
+}
+
+func (x UnlockMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (UnlockMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_shield_v1_vault_proto_enumTypes[1].Descriptor()
+}
+
+func (UnlockMode) Type() protoreflect.EnumType {
+	return &file_shield_v1_vault_proto_enumTypes[1]
+}
+
+func (x UnlockMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use UnlockMode.Descriptor instead.
+func (UnlockMode) EnumDescriptor() ([]byte, []int) {
+	return file_shield_v1_vault_proto_rawDescGZIP(), []int{1}
+}
+
 // KeyStatus describes a secret held in the OS Secret Service.
 type KeyStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -197,8 +248,13 @@ type InspectVaultResponse struct {
 	KeyShare      *KeyStatus             `protobuf:"bytes,5,opt,name=key_share,json=keyShare,proto3" json:"key_share,omitempty"`
 	// Only checked for legacy vaults. The valid field is not set.
 	LegacyMasterKey *KeyStatus `protobuf:"bytes,6,opt,name=legacy_master_key,json=legacyMasterKey,proto3" json:"legacy_master_key,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Mode of the existing vault, unspecified when there is none.
+	UnlockMode UnlockMode `protobuf:"varint,7,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
+	Suite      string     `protobuf:"bytes,8,opt,name=suite,proto3" json:"suite,omitempty"`
+	// Mode the daemon is configured to use for new vaults.
+	DefaultUnlockMode UnlockMode `protobuf:"varint,9,opt,name=default_unlock_mode,json=defaultUnlockMode,proto3,enum=shield.v1.UnlockMode" json:"default_unlock_mode,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *InspectVaultResponse) Reset() {
@@ -273,9 +329,32 @@ func (x *InspectVaultResponse) GetLegacyMasterKey() *KeyStatus {
 	return nil
 }
 
+func (x *InspectVaultResponse) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
+func (x *InspectVaultResponse) GetSuite() string {
+	if x != nil {
+		return x.Suite
+	}
+	return ""
+}
+
+func (x *InspectVaultResponse) GetDefaultUnlockMode() UnlockMode {
+	if x != nil {
+		return x.DefaultUnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type InitializeVaultRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pin           []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pin   []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	// Unspecified selects the configured default.
+	UnlockMode    UnlockMode `protobuf:"varint,2,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -317,8 +396,16 @@ func (x *InitializeVaultRequest) GetPin() []byte {
 	return nil
 }
 
+func (x *InitializeVaultRequest) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type InitializeVaultResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	UnlockMode    UnlockMode             `protobuf:"varint,1,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -353,9 +440,18 @@ func (*InitializeVaultResponse) Descriptor() ([]byte, []int) {
 	return file_shield_v1_vault_proto_rawDescGZIP(), []int{4}
 }
 
+func (x *InitializeVaultResponse) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type ResetVaultRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pin           []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pin   []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	// Unspecified selects the configured default.
+	UnlockMode    UnlockMode `protobuf:"varint,2,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -397,10 +493,18 @@ func (x *ResetVaultRequest) GetPin() []byte {
 	return nil
 }
 
+func (x *ResetVaultRequest) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type ResetVaultResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty when there was no previous vault.
-	BackupPath    string `protobuf:"bytes,1,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
+	BackupPath    string     `protobuf:"bytes,1,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
+	UnlockMode    UnlockMode `protobuf:"varint,2,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -442,9 +546,18 @@ func (x *ResetVaultResponse) GetBackupPath() string {
 	return ""
 }
 
+func (x *ResetVaultResponse) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type UnlockVaultRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pin           []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pin   []byte                 `protobuf:"bytes,1,opt,name=pin,proto3" json:"pin,omitempty"`
+	// Unspecified keeps the vault's mode. A different mode re-encrypts the vault.
+	UnlockMode    UnlockMode `protobuf:"varint,2,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -486,10 +599,18 @@ func (x *UnlockVaultRequest) GetPin() []byte {
 	return nil
 }
 
+func (x *UnlockVaultRequest) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
 type UnlockVaultResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Set only when a migration preserved the original file.
-	BackupPath    string `protobuf:"bytes,1,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
+	// Set only when a migration or mode change preserved the original file.
+	BackupPath    string     `protobuf:"bytes,1,opt,name=backup_path,json=backupPath,proto3" json:"backup_path,omitempty"`
+	UnlockMode    UnlockMode `protobuf:"varint,2,opt,name=unlock_mode,json=unlockMode,proto3,enum=shield.v1.UnlockMode" json:"unlock_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -529,6 +650,13 @@ func (x *UnlockVaultResponse) GetBackupPath() string {
 		return x.BackupPath
 	}
 	return ""
+}
+
+func (x *UnlockVaultResponse) GetUnlockMode() UnlockMode {
+	if x != nil {
+		return x.UnlockMode
+	}
+	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
 }
 
 type LockVaultRequest struct {
@@ -613,27 +741,43 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"\x06exists\x18\x02 \x01(\bR\x06exists\x12\x14\n" +
 	"\x05valid\x18\x03 \x01(\bR\x05valid\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\"\x15\n" +
-	"\x13InspectVaultRequest\"\x9a\x02\n" +
+	"\x13InspectVaultRequest\"\xaf\x03\n" +
 	"\x14InspectVaultResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12C\n" +
 	"\rcompatibility\x18\x03 \x01(\x0e2\x1d.shield.v1.VaultCompatibilityR\rcompatibility\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x121\n" +
 	"\tkey_share\x18\x05 \x01(\v2\x14.shield.v1.KeyStatusR\bkeyShare\x12@\n" +
-	"\x11legacy_master_key\x18\x06 \x01(\v2\x14.shield.v1.KeyStatusR\x0flegacyMasterKey\"*\n" +
+	"\x11legacy_master_key\x18\x06 \x01(\v2\x14.shield.v1.KeyStatusR\x0flegacyMasterKey\x126\n" +
+	"\vunlock_mode\x18\a \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\x12\x14\n" +
+	"\x05suite\x18\b \x01(\tR\x05suite\x12E\n" +
+	"\x13default_unlock_mode\x18\t \x01(\x0e2\x15.shield.v1.UnlockModeR\x11defaultUnlockMode\"b\n" +
 	"\x16InitializeVaultRequest\x12\x10\n" +
-	"\x03pin\x18\x01 \x01(\fR\x03pin\"\x19\n" +
-	"\x17InitializeVaultResponse\"%\n" +
+	"\x03pin\x18\x01 \x01(\fR\x03pin\x126\n" +
+	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"Q\n" +
+	"\x17InitializeVaultResponse\x126\n" +
+	"\vunlock_mode\x18\x01 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"]\n" +
 	"\x11ResetVaultRequest\x12\x10\n" +
-	"\x03pin\x18\x01 \x01(\fR\x03pin\"5\n" +
+	"\x03pin\x18\x01 \x01(\fR\x03pin\x126\n" +
+	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"m\n" +
 	"\x12ResetVaultResponse\x12\x1f\n" +
 	"\vbackup_path\x18\x01 \x01(\tR\n" +
-	"backupPath\"&\n" +
+	"backupPath\x126\n" +
+	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"^\n" +
 	"\x12UnlockVaultRequest\x12\x10\n" +
-	"\x03pin\x18\x01 \x01(\fR\x03pin\"6\n" +
+	"\x03pin\x18\x01 \x01(\fR\x03pin\x126\n" +
+	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"n\n" +
 	"\x13UnlockVaultResponse\x12\x1f\n" +
 	"\vbackup_path\x18\x01 \x01(\tR\n" +
-	"backupPath\"\x12\n" +
+	"backupPath\x126\n" +
+	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
+	"unlockMode\"\x12\n" +
 	"\x10LockVaultRequest\"\x13\n" +
 	"\x11LockVaultResponse*\xb5\x02\n" +
 	"\x12VaultCompatibility\x12#\n" +
@@ -643,7 +787,12 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"-VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED\x10\x03\x125\n" +
 	"1VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED\x10\x04\x12+\n" +
 	"'VAULT_COMPATIBILITY_UNSUPPORTED_VERSION\x10\x05\x12\x1f\n" +
-	"\x1bVAULT_COMPATIBILITY_INVALID\x10\x062\x9a\x03\n" +
+	"\x1bVAULT_COMPATIBILITY_INVALID\x10\x06*W\n" +
+	"\n" +
+	"UnlockMode\x12\x1b\n" +
+	"\x17UNLOCK_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fUNLOCK_MODE_PIN\x10\x01\x12\x17\n" +
+	"\x13UNLOCK_MODE_KEYRING\x10\x022\x9a\x03\n" +
 	"\fVaultService\x12O\n" +
 	"\fInspectVault\x12\x1e.shield.v1.InspectVaultRequest\x1a\x1f.shield.v1.InspectVaultResponse\x12X\n" +
 	"\x0fInitializeVault\x12!.shield.v1.InitializeVaultRequest\x1a\".shield.v1.InitializeVaultResponse\x12I\n" +
@@ -664,41 +813,50 @@ func file_shield_v1_vault_proto_rawDescGZIP() []byte {
 	return file_shield_v1_vault_proto_rawDescData
 }
 
-var file_shield_v1_vault_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_shield_v1_vault_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_shield_v1_vault_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_shield_v1_vault_proto_goTypes = []any{
 	(VaultCompatibility)(0),         // 0: shield.v1.VaultCompatibility
-	(*KeyStatus)(nil),               // 1: shield.v1.KeyStatus
-	(*InspectVaultRequest)(nil),     // 2: shield.v1.InspectVaultRequest
-	(*InspectVaultResponse)(nil),    // 3: shield.v1.InspectVaultResponse
-	(*InitializeVaultRequest)(nil),  // 4: shield.v1.InitializeVaultRequest
-	(*InitializeVaultResponse)(nil), // 5: shield.v1.InitializeVaultResponse
-	(*ResetVaultRequest)(nil),       // 6: shield.v1.ResetVaultRequest
-	(*ResetVaultResponse)(nil),      // 7: shield.v1.ResetVaultResponse
-	(*UnlockVaultRequest)(nil),      // 8: shield.v1.UnlockVaultRequest
-	(*UnlockVaultResponse)(nil),     // 9: shield.v1.UnlockVaultResponse
-	(*LockVaultRequest)(nil),        // 10: shield.v1.LockVaultRequest
-	(*LockVaultResponse)(nil),       // 11: shield.v1.LockVaultResponse
+	(UnlockMode)(0),                 // 1: shield.v1.UnlockMode
+	(*KeyStatus)(nil),               // 2: shield.v1.KeyStatus
+	(*InspectVaultRequest)(nil),     // 3: shield.v1.InspectVaultRequest
+	(*InspectVaultResponse)(nil),    // 4: shield.v1.InspectVaultResponse
+	(*InitializeVaultRequest)(nil),  // 5: shield.v1.InitializeVaultRequest
+	(*InitializeVaultResponse)(nil), // 6: shield.v1.InitializeVaultResponse
+	(*ResetVaultRequest)(nil),       // 7: shield.v1.ResetVaultRequest
+	(*ResetVaultResponse)(nil),      // 8: shield.v1.ResetVaultResponse
+	(*UnlockVaultRequest)(nil),      // 9: shield.v1.UnlockVaultRequest
+	(*UnlockVaultResponse)(nil),     // 10: shield.v1.UnlockVaultResponse
+	(*LockVaultRequest)(nil),        // 11: shield.v1.LockVaultRequest
+	(*LockVaultResponse)(nil),       // 12: shield.v1.LockVaultResponse
 }
 var file_shield_v1_vault_proto_depIdxs = []int32{
 	0,  // 0: shield.v1.InspectVaultResponse.compatibility:type_name -> shield.v1.VaultCompatibility
-	1,  // 1: shield.v1.InspectVaultResponse.key_share:type_name -> shield.v1.KeyStatus
-	1,  // 2: shield.v1.InspectVaultResponse.legacy_master_key:type_name -> shield.v1.KeyStatus
-	2,  // 3: shield.v1.VaultService.InspectVault:input_type -> shield.v1.InspectVaultRequest
-	4,  // 4: shield.v1.VaultService.InitializeVault:input_type -> shield.v1.InitializeVaultRequest
-	6,  // 5: shield.v1.VaultService.ResetVault:input_type -> shield.v1.ResetVaultRequest
-	8,  // 6: shield.v1.VaultService.UnlockVault:input_type -> shield.v1.UnlockVaultRequest
-	10, // 7: shield.v1.VaultService.LockVault:input_type -> shield.v1.LockVaultRequest
-	3,  // 8: shield.v1.VaultService.InspectVault:output_type -> shield.v1.InspectVaultResponse
-	5,  // 9: shield.v1.VaultService.InitializeVault:output_type -> shield.v1.InitializeVaultResponse
-	7,  // 10: shield.v1.VaultService.ResetVault:output_type -> shield.v1.ResetVaultResponse
-	9,  // 11: shield.v1.VaultService.UnlockVault:output_type -> shield.v1.UnlockVaultResponse
-	11, // 12: shield.v1.VaultService.LockVault:output_type -> shield.v1.LockVaultResponse
-	8,  // [8:13] is the sub-list for method output_type
-	3,  // [3:8] is the sub-list for method input_type
-	3,  // [3:3] is the sub-list for extension type_name
-	3,  // [3:3] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	2,  // 1: shield.v1.InspectVaultResponse.key_share:type_name -> shield.v1.KeyStatus
+	2,  // 2: shield.v1.InspectVaultResponse.legacy_master_key:type_name -> shield.v1.KeyStatus
+	1,  // 3: shield.v1.InspectVaultResponse.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 4: shield.v1.InspectVaultResponse.default_unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 5: shield.v1.InitializeVaultRequest.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 6: shield.v1.InitializeVaultResponse.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 7: shield.v1.ResetVaultRequest.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 8: shield.v1.ResetVaultResponse.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 9: shield.v1.UnlockVaultRequest.unlock_mode:type_name -> shield.v1.UnlockMode
+	1,  // 10: shield.v1.UnlockVaultResponse.unlock_mode:type_name -> shield.v1.UnlockMode
+	3,  // 11: shield.v1.VaultService.InspectVault:input_type -> shield.v1.InspectVaultRequest
+	5,  // 12: shield.v1.VaultService.InitializeVault:input_type -> shield.v1.InitializeVaultRequest
+	7,  // 13: shield.v1.VaultService.ResetVault:input_type -> shield.v1.ResetVaultRequest
+	9,  // 14: shield.v1.VaultService.UnlockVault:input_type -> shield.v1.UnlockVaultRequest
+	11, // 15: shield.v1.VaultService.LockVault:input_type -> shield.v1.LockVaultRequest
+	4,  // 16: shield.v1.VaultService.InspectVault:output_type -> shield.v1.InspectVaultResponse
+	6,  // 17: shield.v1.VaultService.InitializeVault:output_type -> shield.v1.InitializeVaultResponse
+	8,  // 18: shield.v1.VaultService.ResetVault:output_type -> shield.v1.ResetVaultResponse
+	10, // 19: shield.v1.VaultService.UnlockVault:output_type -> shield.v1.UnlockVaultResponse
+	12, // 20: shield.v1.VaultService.LockVault:output_type -> shield.v1.LockVaultResponse
+	16, // [16:21] is the sub-list for method output_type
+	11, // [11:16] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_shield_v1_vault_proto_init() }
@@ -711,7 +869,7 @@ func file_shield_v1_vault_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_shield_v1_vault_proto_rawDesc), len(file_shield_v1_vault_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,

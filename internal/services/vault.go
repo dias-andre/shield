@@ -12,6 +12,7 @@ import (
 	"log/slog"
 
 	"github.com/dias-andre/shield/internal/core"
+	"github.com/dias-andre/shield/internal/vaultfile"
 )
 
 type VaultService struct {
@@ -46,6 +47,11 @@ type VaultInfo struct {
 	Version       string
 	Compatibility VaultCompatibility
 	Reason        string
+	// Mode and Suite are empty for formats older than 0.3.
+	Mode  core.UnlockMode
+	Suite string
+	// VaultID is set only for the current format.
+	VaultID []byte
 }
 
 // InspectVault checks existence, parses the on-disk header and determines whether
@@ -75,12 +81,17 @@ func (s *VaultService) InspectVault() (VaultInfo, error) {
 	version := fmt.Sprintf("%d.%d.%d", raw.Version.Major, raw.Version.Minor, raw.Version.Patch)
 	info := VaultInfo{Exists: true, Version: version}
 	switch {
-	case raw.Version.Major == VaultFormatMajor && raw.Version.Minor == VaultFormatMinor && raw.Version.Patch == VaultFormatPatch:
+	case raw.Version == (core.SemVer{Major: vaultfile.Major, Minor: vaultfile.Minor, Patch: vaultfile.Patch}):
+		return s.inspectCurrent(info)
+	case raw.Version == (core.SemVer{Major: HybridFormatMajor, Minor: HybridFormatMinor}):
 		info.Compatibility = VaultCompatible
-	case raw.Version.Major == VaultFormatMajor && raw.Version.Minor == LegacyPINFormatMinor && raw.Version.Patch == 0:
+		info.Mode = core.UnlockModeKeyring
+		info.Suite = "aes256gcm"
+	case raw.Version == (core.SemVer{Major: HybridFormatMajor, Minor: LegacyPINFormatMinor}):
 		info.Compatibility = VaultPINMigration
+		info.Mode = core.UnlockModePIN
 		info.Reason = "PIN vault predates the Secret Service key share and requires migration"
-	case raw.Version.Major == VaultFormatMajor && raw.Version.Minor < VaultFormatMinor:
+	case raw.Version.Major == HybridFormatMajor && raw.Version.Minor < HybridFormatMinor:
 		info.Compatibility = VaultLegacy
 		info.Reason = "vault uses a legacy master-key format and requires migration"
 	default:
@@ -90,10 +101,11 @@ func (s *VaultService) InspectVault() (VaultInfo, error) {
 	return info, nil
 }
 
+// Format 0.4 vaults stay readable and writable. Format 0.3 and older are only
+// read, to be migrated to 0.4.
 const (
-	VaultFormatMajor            = 0
-	VaultFormatMinor            = 4
-	VaultFormatPatch            = 0
+	HybridFormatMajor           = 0
+	HybridFormatMinor           = 4
 	LegacyPINFormatMinor        = 3
 	argonTime            uint32 = 3
 	argonMemory          uint32 = 64 * 1024
@@ -117,7 +129,7 @@ func deriveVaultKey(pin, salt, keyShare []byte) ([]byte, error) {
 	return mac.Sum(nil), nil
 }
 
-// GetVaultWithPIN decrypts a version 0.3 vault using a key derived from its stored salt.
+// GetVaultWithPIN decrypts a version 0.4 vault using a key derived from its stored salt.
 func (s *VaultService) GetVaultWithPIN(pin, keyShare []byte) (*core.Vault, []byte, error) {
 	rawStorage, ok := s.storage.(core.SupportRawVault)
 	if !ok {
@@ -127,7 +139,7 @@ func (s *VaultService) GetVaultWithPIN(pin, keyShare []byte) (*core.Vault, []byt
 	if err != nil {
 		return nil, nil, err
 	}
-	if raw.Version.Major != VaultFormatMajor || raw.Version.Minor != VaultFormatMinor || raw.Version.Patch != VaultFormatPatch {
+	if raw.Version != (core.SemVer{Major: HybridFormatMajor, Minor: HybridFormatMinor}) {
 		info, _ := s.InspectVault()
 		return nil, nil, fmt.Errorf("cannot unlock vault format %s (%s): %s", info.Version, info.Compatibility, info.Reason)
 	}
@@ -153,7 +165,7 @@ func (s *VaultService) GetVaultWithLegacyPIN(pin []byte) (*core.Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	if raw.Version.Major != VaultFormatMajor || raw.Version.Minor != LegacyPINFormatMinor || raw.Version.Patch != 0 {
+	if raw.Version.Major != HybridFormatMajor || raw.Version.Minor != LegacyPINFormatMinor || raw.Version.Patch != 0 {
 		return nil, fmt.Errorf("vault is not the legacy PIN-only format")
 	}
 	key := derivePINKey(pin, raw.Salt[:])
@@ -161,24 +173,8 @@ func (s *VaultService) GetVaultWithLegacyPIN(pin []byte) (*core.Vault, error) {
 	return s.GetVault(key)
 }
 
-// CreateVaultWithPIN creates a new version 0.3 vault and returns its derived key.
-func (s *VaultService) CreateVaultWithPIN(pin, keyShare []byte) (*core.Vault, []byte, error) {
-	info, err := s.InspectVault()
-	if err != nil {
-		return nil, nil, err
-	}
-	if info.Compatibility != VaultAbsent {
-		return nil, nil, fmt.Errorf("cannot create vault: %s (version %s): %s", info.Compatibility, info.Version, info.Reason)
-	}
-	vault := s.InitVault()
-	key, err := s.SaveVaultWithPIN(&vault, pin, keyShare)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &vault, key, nil
-}
-
-// SaveVaultWithPIN encrypts a vault with a fresh salt and the current PIN format.
+// SaveVaultWithPIN writes a format 0.4 vault with a fresh salt. It is the target
+// of the migrations from older formats.
 func (s *VaultService) SaveVaultWithPIN(vault *core.Vault, pin, keyShare []byte) ([]byte, error) {
 	var salt [16]byte
 	if _, err := rand.Read(salt[:]); err != nil {
@@ -193,12 +189,13 @@ func (s *VaultService) SaveVaultWithPIN(vault *core.Vault, pin, keyShare []byte)
 		zero(key)
 		return nil, err
 	}
+	defer zero(data)
 	encrypted, err := s.crypto.Encrypt(data, key)
 	if err != nil {
 		zero(key)
 		return nil, err
 	}
-	raw := &core.RawVault{Version: core.SemVer{Major: VaultFormatMajor, Minor: VaultFormatMinor, Patch: VaultFormatPatch}, Salt: salt}
+	raw := &core.RawVault{Version: core.SemVer{Major: HybridFormatMajor, Minor: HybridFormatMinor}, Salt: salt}
 	copy(raw.Nonce[:], encrypted[:12])
 	raw.Ciphertext = append([]byte(nil), encrypted[12:]...)
 	rawStorage, ok := s.storage.(core.SupportRawVault)
@@ -255,7 +252,7 @@ func (s *VaultService) MigrateVault(vault *core.Vault, pin, keyShare []byte, fro
 	if fromVersion == "" {
 		fromVersion = info.Version
 	}
-	return &MigrationResult{FromVersion: fromVersion, ToVersion: fmt.Sprintf("%d.%d.%d", VaultFormatMajor, VaultFormatMinor, VaultFormatPatch), BackupPath: backupPath, Vault: verified, Key: newKey}, nil
+	return &MigrationResult{FromVersion: fromVersion, ToVersion: fmt.Sprintf("%d.%d.0", HybridFormatMajor, HybridFormatMinor), BackupPath: backupPath, Vault: verified, Key: newKey}, nil
 }
 
 func zero(b []byte) {
@@ -293,6 +290,7 @@ func (s *VaultService) GetVault(key []byte) (*core.Vault, error) {
 	if err != nil {
 		return nil, errors.Join(ErrDecryptionFailed, err)
 	}
+	defer zero(plaintext)
 
 	var vault core.Vault
 	err = json.Unmarshal(plaintext, &vault)
@@ -321,29 +319,6 @@ func (s *VaultService) ParseBytesToRawVault(vaultInBytes []byte) (*core.RawVault
 
 func (s *VaultService) InitVault() core.Vault {
 	return core.NewVault()
-}
-
-func (s *VaultService) SaveVault(vault *core.Vault, key []byte) error {
-	jsonData, err := json.Marshal(vault)
-	if err != nil {
-		return err
-	}
-	encryptedVault, err := s.crypto.Encrypt(jsonData, key)
-	if err != nil {
-		return err
-	}
-	rawVaultStorage, ok := s.storage.(core.SupportRawVault)
-	if !ok {
-		return errors.New("invalid storage system")
-	}
-	current, currentErr := rawVaultStorage.LoadRawVault()
-	if currentErr != nil {
-		return currentErr
-	}
-	rawVault := &core.RawVault{Version: current.Version, Salt: current.Salt}
-	copy(rawVault.Nonce[:], encryptedVault[:12])
-	rawVault.Ciphertext = append([]byte(nil), encryptedVault[12:]...)
-	return rawVaultStorage.SaveRawVault(rawVault)
 }
 
 func (s *VaultService) VaultExists() (bool, error) {

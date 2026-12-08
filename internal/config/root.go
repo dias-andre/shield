@@ -2,10 +2,14 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/dias-andre/shield/internal/core"
+	"github.com/dias-andre/shield/internal/keystore"
 	"github.com/dias-andre/shield/internal/utils"
+	"github.com/dias-andre/shield/internal/vaultcrypto"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -34,10 +38,23 @@ type BackupConfig struct {
 	ThreadLimit int    `toml:"thread_limit"`
 }
 
+type UnlockConfig struct {
+	// Mode is used for new vaults when SHIELD_UNLOCK_MODE is not set.
+	Mode              string `toml:"mode"`
+	KeyringCollection string `toml:"keyring_collection"`
+}
+
+type CryptoConfig struct {
+	// Suite encrypts new and re-encrypted vaults.
+	Suite string `toml:"suite"`
+}
+
 type Config struct {
 	Vault  VaultConfig  `toml:"vault"`
 	Backup BackupConfig `toml:"backup"`
 	Daemon DaemonConfig `toml:"daemon"`
+	Unlock UnlockConfig `toml:"unlock"`
+	Crypto CryptoConfig `toml:"crypto"`
 }
 
 func DefaultConfig() (*Config, error) {
@@ -65,6 +82,11 @@ func DefaultConfig() (*Config, error) {
 			KeyringTimeout:     5,
 			UnlockCacheMinutes: 15,
 		},
+		Unlock: UnlockConfig{
+			Mode:              string(core.UnlockModeKeyring),
+			KeyringCollection: keystore.DefaultCollection,
+		},
+		Crypto: CryptoConfig{Suite: vaultcrypto.DefaultSuiteName},
 	}, nil
 }
 
@@ -95,6 +117,12 @@ func LoadConfig(configDir string) (*Config, error) {
 	}
 	if err := toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
+	}
+	if _, err := core.ParseUnlockMode(cfg.Unlock.Mode); err != nil {
+		return nil, fmt.Errorf("unlock.mode: %w", err)
+	}
+	if _, err := vaultcrypto.ByName(cfg.Crypto.Suite); err != nil {
+		return nil, fmt.Errorf("crypto.suite: %w", err)
 	}
 	return cfg, nil
 }

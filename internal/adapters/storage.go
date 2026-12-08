@@ -17,8 +17,9 @@ type FileStorage struct {
 	vaultPath string
 }
 
+// Save replaces the vault file atomically.
 func (s *FileStorage) Save(v []byte) error {
-	return os.WriteFile(s.vaultPath, v, 0o600)
+	return atomicWrite(s.vaultPath, v, 0o600)
 }
 
 func (s *FileStorage) Load() ([]byte, error) {

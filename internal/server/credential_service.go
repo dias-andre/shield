@@ -19,7 +19,7 @@ func (c *credentialService) GetCredentials(_ context.Context, req *shieldv1.GetC
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
-	entry, exists := s.vault.Entries[req.GetName()]
+	entry, exists := s.open.Vault.Entries[req.GetName()]
 	if !exists {
 		slog.Warn("connection requested for unknown entry", "name", req.GetName())
 		return nil, errEntryNotFound(req.GetName())
@@ -41,7 +41,7 @@ func (c *credentialService) GetPrivateKey(_ context.Context, req *shieldv1.GetPr
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
-	entry, exists := s.vault.Entries[req.GetName()]
+	entry, exists := s.open.Vault.Entries[req.GetName()]
 	if !exists {
 		return nil, errEntryNotFound(req.GetName())
 	}
