@@ -9,18 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shieldd`, a daemon that holds the unlocked vault and serves the CLI over gRPC
+  on a local Unix socket, with a systemd user unit.
 - `shield export vault FILE`: a copy re-encrypted to `pin` mode that opens on
   another machine (`--raw` copies the file as it is). Adds the `ExportVault` RPC.
 - `shield backup create|list|restore`, with an automatic backup before every
   change.
-- `SHIELD_VAULT_PATH`, read by the daemon, to select the vault file it serves.
+- `SHIELD_VAULT_PATH`, set on the daemon, to choose the vault file it serves. The
+  CLI cannot select another one.
 - Minimum length for new PINs: 8 characters, or 15 when the PIN is the only
   protection.
 - Unlock modes `pin` and `keyring`, chosen with `SHIELD_UNLOCK_MODE` or
   `unlock.mode` in `config.toml`.
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
   selectable encryption suites, including a hybrid with ML-KEM-1024.
-
 - The JSON inside the vault now carries a `schema_version`. Vaults written
   without it are read as the legacy schema and are upgraded the next time they
   are saved; a vault from a newer schema is refused instead of being rewritten.
@@ -36,8 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The Arch Linux package installs the daemon and its systemd user unit along with
-  the CLI.
 - `install.sh` can install releases that predate the daemon (such as `0.1.0`):
   it installs only the CLI instead of failing.
 - Resetting no longer replaces the key of an existing vault or writes it to disk.
@@ -51,10 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `shield unlock` migrates older vaults to format 0.5.0, which
   older releases cannot read. The old file is kept as a backup.
 - `vault.storage_dir` and `backup.dir` in `config.toml` are now honoured.
-
-- **Breaking:** the CLI and daemon now communicate through gRPC instead of
-  `net/rpc`. Upgrade both binaries together and restart the daemon.
+- **Breaking:** vault commands now need the `shieldd` daemon running.
+- The Arch Linux package also installs the daemon and its systemd user unit.
 - Building from source requires Go 1.26 or newer.
+
+### Removed
+
+- macOS support. Shield now supports Linux only.
 
 ## [0.1.0] - 2026-07-23
 
