@@ -57,26 +57,10 @@ type Config struct {
 	Crypto CryptoConfig `toml:"crypto"`
 }
 
+// DefaultConfig leaves the paths empty so that they follow XDG_DATA_HOME.
 func DefaultConfig() (*Config, error) {
-	dataPath, err := utils.GetDataPath()
-	if err != nil {
-		return nil, err
-	}
-	backupPath, err := utils.GetBackupDir()
-	if err != nil {
-		return nil, err
-	}
-
 	return &Config{
-		Vault: VaultConfig{
-			StorageDir: dataPath,
-		},
-		Backup: BackupConfig{
-			Enabled:     true,
-			Dir:         backupPath,
-			MaxKeep:     10,
-			ThreadLimit: 1,
-		},
+		Backup: BackupConfig{Enabled: true, MaxKeep: 10, ThreadLimit: 1},
 		Daemon: DaemonConfig{
 			VaultLoadMode:      VaultLoadModeAuto,
 			KeyringTimeout:     5,
@@ -88,6 +72,46 @@ func DefaultConfig() (*Config, error) {
 		},
 		Crypto: CryptoConfig{Suite: vaultcrypto.DefaultSuiteName},
 	}, nil
+}
+
+// VaultPath is the vault used when a client selects none: SHIELD_VAULT_PATH,
+// then vault.storage_dir, then the XDG data directory.
+func (c *Config) VaultPath() (string, error) {
+	configured := os.Getenv(core.EnvVaultPath)
+	if configured == "" {
+		configured = c.Vault.StorageDir
+	}
+	if configured == "" {
+		return utils.GetDataPath()
+	}
+	path, err := utils.ExpandPath(configured)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		path = filepath.Join(path, "keys.vault")
+	}
+	return path, nil
+}
+
+// BackupDir keeps the backups of the default vault in backup.dir. Any other vault
+// keeps them beside itself.
+func (c *Config) BackupDir(vaultPath string, isDefault bool) (string, error) {
+	switch {
+	case !isDefault:
+		return vaultPath + ".backups", nil
+	case c.Backup.Dir != "":
+		return utils.ExpandPath(c.Backup.Dir)
+	}
+	return filepath.Join(filepath.Dir(vaultPath), ".snapshots"), nil
+}
+
+// MaxAutomaticBackups is zero when automatic backups are disabled.
+func (c *Config) MaxAutomaticBackups() int {
+	if !c.Backup.Enabled {
+		return 0
+	}
+	return c.Backup.MaxKeep
 }
 
 func LoadConfig(configDir string) (*Config, error) {

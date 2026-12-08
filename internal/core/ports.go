@@ -1,9 +1,6 @@
 package core
 
-import (
-	"errors"
-	"time"
-)
+import "errors"
 
 var (
 	ErrVaultFileNotExists      = errors.New("vault file does not exist")
@@ -30,21 +27,4 @@ type StoragePort interface {
 type SupportRawVault interface {
 	LoadRawVault() (*RawVault, error)
 	SaveRawVault(*RawVault) error
-}
-
-type SupportVaultBackup interface {
-	BackupVault() (string, error)
-}
-
-type SupportVaultRestore interface {
-	RestoreVaultBackup(string) error
-}
-
-type SnapshotInfo struct {
-	Id        string
-	CreatedAt time.Time
-}
-
-type BackupPort interface {
-	CreateBackup(*Vault, []byte) error
 }

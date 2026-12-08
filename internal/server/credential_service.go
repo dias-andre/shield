@@ -9,11 +9,14 @@ import (
 
 type credentialService struct {
 	shieldv1.UnimplementedCredentialServiceServer
-	session *Session
+	vaults *Registry
 }
 
-func (c *credentialService) GetCredentials(_ context.Context, req *shieldv1.GetCredentialsRequest) (*shieldv1.GetCredentialsResponse, error) {
-	s := c.session
+func (c *credentialService) GetCredentials(ctx context.Context, req *shieldv1.GetCredentialsRequest) (*shieldv1.GetCredentialsResponse, error) {
+	s, err := c.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -34,8 +37,11 @@ func (c *credentialService) GetCredentials(_ context.Context, req *shieldv1.GetC
 	}, nil
 }
 
-func (c *credentialService) GetPrivateKey(_ context.Context, req *shieldv1.GetPrivateKeyRequest) (*shieldv1.GetPrivateKeyResponse, error) {
-	s := c.session
+func (c *credentialService) GetPrivateKey(ctx context.Context, req *shieldv1.GetPrivateKeyRequest) (*shieldv1.GetPrivateKeyResponse, error) {
+	s, err := c.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {

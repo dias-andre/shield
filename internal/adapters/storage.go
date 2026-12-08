@@ -3,10 +3,8 @@ package adapters
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/dias-andre/shield/internal/core"
 )
@@ -107,6 +105,9 @@ func (s *FileStorage) SaveRawVault(vault *core.RawVault) error {
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".vault-write-*")
 	if err != nil {
 		return err
@@ -136,42 +137,6 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 		_ = d.Close()
 	}
 	return nil
-}
-
-// BackupVault preserves the exact current file bytes before a format migration.
-func (s *FileStorage) BackupVault() (string, error) {
-	data, err := os.ReadFile(s.vaultPath)
-	if err != nil {
-		return "", err
-	}
-	backupPath := fmt.Sprintf("%s.pre-migration.%d", s.vaultPath, time.Now().UnixNano())
-	f, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(backupPath)
-		return "", err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(backupPath)
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(backupPath)
-		return "", err
-	}
-	return backupPath, nil
-}
-
-func (s *FileStorage) RestoreVaultBackup(backupPath string) error {
-	data, err := os.ReadFile(backupPath)
-	if err != nil {
-		return err
-	}
-	return atomicWrite(s.vaultPath, data, 0o600)
 }
 
 func (s *FileStorage) ValidateVault() error {

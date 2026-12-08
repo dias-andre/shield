@@ -14,16 +14,17 @@ import (
 
 type vaultService struct {
 	shieldv1.UnimplementedVaultServiceServer
-	session *Session
+	vaults *Registry
 }
 
 var compatibilityToProto = map[services.VaultCompatibility]shieldv1.VaultCompatibility{
-	services.VaultAbsent:       shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_ABSENT,
-	services.VaultCompatible:   shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE,
-	services.VaultLegacy:       shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED,
-	services.VaultPINMigration: shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED,
-	services.VaultUnsupported:  shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION,
-	services.VaultInvalid:      shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_INVALID,
+	services.VaultAbsent:          shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_ABSENT,
+	services.VaultCompatible:      shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE,
+	services.VaultLegacy:          shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED,
+	services.VaultPINMigration:    shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED,
+	services.VaultUnsupported:     shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION,
+	services.VaultInvalid:         shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_INVALID,
+	services.VaultHybridMigration: shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED,
 }
 
 var modeToProto = map[core.UnlockMode]shieldv1.UnlockMode{
@@ -41,8 +42,12 @@ func keyStatusToProto(k unlock.KeyStatus) *shieldv1.KeyStatus {
 	return &shieldv1.KeyStatus{Checked: k.Checked, Exists: k.Exists, Valid: k.Valid, Error: k.Error}
 }
 
-func (v *vaultService) InspectVault(context.Context, *shieldv1.InspectVaultRequest) (*shieldv1.InspectVaultResponse, error) {
-	inspection, err := v.session.manager.Inspect()
+func (v *vaultService) InspectVault(ctx context.Context, _ *shieldv1.InspectVaultRequest) (*shieldv1.InspectVaultResponse, error) {
+	s, err := v.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inspection, err := s.manager.Inspect()
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
@@ -56,41 +61,50 @@ func (v *vaultService) InspectVault(context.Context, *shieldv1.InspectVaultReque
 		UnlockMode:        modeToProto[inspection.Vault.Mode],
 		Suite:             inspection.Vault.Suite,
 		DefaultUnlockMode: modeToProto[inspection.DefaultMode],
+		VaultPath:         s.path,
 	}, nil
 }
 
-func (v *vaultService) InitializeVault(_ context.Context, req *shieldv1.InitializeVaultRequest) (*shieldv1.InitializeVaultResponse, error) {
-	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Create)
+func (v *vaultService) InitializeVault(ctx context.Context, req *shieldv1.InitializeVaultRequest) (*shieldv1.InitializeVaultResponse, error) {
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Create)
 	if err != nil {
 		return nil, err
 	}
 	return &shieldv1.InitializeVaultResponse{UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
-func (v *vaultService) ResetVault(_ context.Context, req *shieldv1.ResetVaultRequest) (*shieldv1.ResetVaultResponse, error) {
-	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Reset)
+func (v *vaultService) ResetVault(ctx context.Context, req *shieldv1.ResetVaultRequest) (*shieldv1.ResetVaultResponse, error) {
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Reset)
 	if err != nil {
 		return nil, err
 	}
 	return &shieldv1.ResetVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
-func (v *vaultService) UnlockVault(_ context.Context, req *shieldv1.UnlockVaultRequest) (*shieldv1.UnlockVaultResponse, error) {
-	result, err := v.open(req.GetPin(), req.GetUnlockMode(), v.session.manager.Unlock)
+func (v *vaultService) UnlockVault(ctx context.Context, req *shieldv1.UnlockVaultRequest) (*shieldv1.UnlockVaultResponse, error) {
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Unlock)
 	if err != nil {
 		return nil, err
 	}
 	return &shieldv1.UnlockVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
-func (v *vaultService) LockVault(context.Context, *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
-	v.session.LockVault()
+func (v *vaultService) LockVault(ctx context.Context, _ *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
+	if selected(ctx) == "" {
+		v.vaults.LockAll()
+		return &shieldv1.LockVaultResponse{}, nil
+	}
+	s, err := v.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.LockVault()
 	return &shieldv1.LockVaultResponse{}, nil
 }
 
 // open validates the request, runs the operation, maps its failure to a status
 // code and wipes the PIN. The mode of the returned result is safe to read.
-func (v *vaultService) open(pin []byte, requested shieldv1.UnlockMode, operation func([]byte, core.UnlockMode) (*unlock.Result, error)) (*unlock.Result, error) {
+func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.UnlockMode, operation func(*unlock.Manager, []byte, core.UnlockMode) (*unlock.Result, error)) (*unlock.Result, error) {
 	defer clear(pin)
 	if len(pin) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
@@ -99,10 +113,16 @@ func (v *vaultService) open(pin []byte, requested shieldv1.UnlockMode, operation
 	if !known {
 		return nil, status.Error(codes.InvalidArgument, "unknown unlock mode")
 	}
-	result, err := v.session.openWith(func() (*unlock.Result, error) { return operation(pin, mode) })
+	s, err := v.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.openWith(func() (*unlock.Result, error) { return operation(s.manager, pin, mode) })
 	switch {
 	case errors.Is(err, services.ErrDecryptionFailed):
 		return nil, status.Error(codes.Unauthenticated, err.Error())
+	case errors.Is(err, core.ErrPINTooShort):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	case err != nil:
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}

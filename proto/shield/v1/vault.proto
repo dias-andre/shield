@@ -6,6 +6,9 @@ option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv
 
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
+//
+// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
+// an absolute path, or on the daemon's default vault without it.
 service VaultService {
   rpc InspectVault(InspectVaultRequest) returns (InspectVaultResponse);
   // InitializeVault creates a new vault and leaves it unlocked.
@@ -15,6 +18,7 @@ service VaultService {
   // UnlockVault opens the vault, migrating older formats when needed. It checks
   // the PIN even if the vault is already unlocked.
   rpc UnlockVault(UnlockVaultRequest) returns (UnlockVaultResponse);
+  // LockVault locks the selected vault, or every vault when none is selected.
   rpc LockVault(LockVaultRequest) returns (LockVaultResponse);
 }
 
@@ -26,6 +30,7 @@ enum VaultCompatibility {
   VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED = 4;
   VAULT_COMPATIBILITY_UNSUPPORTED_VERSION = 5;
   VAULT_COMPATIBILITY_INVALID = 6;
+  VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED = 7;
 }
 
 // UnlockMode is the set of factors that opens a vault.
@@ -60,6 +65,8 @@ message InspectVaultResponse {
   string suite = 8;
   // Mode the daemon is configured to use for new vaults.
   UnlockMode default_unlock_mode = 9;
+  // File this request refers to.
+  string vault_path = 10;
 }
 
 message InitializeVaultRequest {

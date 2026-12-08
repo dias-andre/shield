@@ -33,7 +33,7 @@ func run(t *testing.T, stdin string, args ...string) (string, error) {
 	os.Stdin, os.Stdout = in, out
 	defer func() { os.Stdin, os.Stdout = oldIn, oldOut }()
 
-	setupForce, forceRm = false, false
+	setupForce, forceRm, forceRestore = false, false, false
 	rootCmd.SetOut(out)
 	rootCmd.SetArgs(args)
 	runErr := rootCmd.Execute()
@@ -200,6 +200,47 @@ func TestUnlockModeFromEnvironment(t *testing.T) {
 	if err != nil || !strings.Contains(out, "unlocked (keyring mode)") {
 		t.Fatalf("reset with the configured default: %v\n%s", err, out)
 	}
+}
+
+func TestBackupAndVaultPathCommands(t *testing.T) {
+	runtimeDir, _ := servertest.Start(t)
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	t.Setenv("HOME", t.TempDir())
+	vaultPath := filepath.Join(t.TempDir(), "work.vault")
+	t.Setenv("SHIELD_VAULT_PATH", vaultPath)
+
+	secret := "1234567"
+	stubPIN(t, &secret)
+	_, err := run(t, "", "setup")
+	wantError(t, err, "requires at least 8 characters")
+	secret = "correct horse battery"
+	if out := mustRun(t, "setup"); !strings.Contains(out, "Vault: "+vaultPath) {
+		t.Fatalf("setup: %s", out)
+	}
+	if _, err := os.Stat(vaultPath); err != nil {
+		t.Fatalf("vault not written to the selected path: %v", err)
+	}
+	if out := mustRun(t, "verify"); !strings.Contains(out, "Vault: "+vaultPath) {
+		t.Fatalf("verify: %s", out)
+	}
+
+	out := mustRun(t, "backup", "create")
+	name := strings.TrimSpace(strings.TrimPrefix(out, "Backup created: "))
+	if out := mustRun(t, "backup", "list"); !strings.Contains(out, name) || !strings.Contains(out, "manual") ||
+		!strings.Contains(out, vaultPath+".backups") {
+		t.Fatalf("list: %s", out)
+	}
+	if out := mustRun(t, "backup", "restore", "--force", name); !strings.Contains(out, "Vault restored") {
+		t.Fatalf("restore: %s", out)
+	}
+	_, err = run(t, "", "ls")
+	wantError(t, err, "vault is locked")
+	_, err = run(t, "", "backup", "restore", "-f", "missing")
+	wantError(t, err, "backup not found")
+
+	t.Setenv("SHIELD_VAULT_PATH", "")
+	_, err = run(t, "", "unlock")
+	wantError(t, err, "run `shield setup` first")
 }
 
 func TestCommandsReportMissingDaemon(t *testing.T) {

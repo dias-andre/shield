@@ -16,12 +16,13 @@ import (
 )
 
 var compatibilityNames = map[shieldv1.VaultCompatibility]services.VaultCompatibility{
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_ABSENT:                        services.VaultAbsent,
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE:                    services.VaultCompatible,
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED:     services.VaultLegacy,
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED: services.VaultPINMigration,
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION:           services.VaultUnsupported,
-	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_INVALID:                       services.VaultInvalid,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_ABSENT:                           services.VaultAbsent,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE:                       services.VaultCompatible,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED:        services.VaultLegacy,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED:    services.VaultPINMigration,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION:              services.VaultUnsupported,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_INVALID:                          services.VaultInvalid,
+	shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED: services.VaultHybridMigration,
 }
 
 // readPIN is a variable so tests can run without a terminal.
@@ -55,6 +56,13 @@ var modeDescriptions = map[core.UnlockMode]string{
 	core.UnlockModeKeyring: "keyring (PIN plus a key kept in the Secret Service)",
 }
 
+func setupMode(info *shieldv1.InspectVaultResponse, requested core.UnlockMode) core.UnlockMode {
+	if requested != "" {
+		return requested
+	}
+	return modeNames[info.GetDefaultUnlockMode()]
+}
+
 // checkSetup refuses a setup that cannot succeed before asking for a PIN.
 func checkSetup(info *shieldv1.InspectVaultResponse, requested core.UnlockMode, reset bool) error {
 	compatibility := compatibilityNames[info.GetCompatibility()]
@@ -64,10 +72,7 @@ func checkSetup(info *shieldv1.InspectVaultResponse, requested core.UnlockMode, 
 		}
 		return fmt.Errorf("setup refused: vault state is %s: %s", compatibility, info.Reason)
 	}
-	mode := requested
-	if mode == "" {
-		mode = modeNames[info.GetDefaultUnlockMode()]
-	}
+	mode := setupMode(info, requested)
 	// An existing PIN vault is inspected without touching the keyring, so the
 	// daemon reports keyring problems when it creates the key.
 	if keyShare := info.GetKeyShare(); mode == core.UnlockModeKeyring && keyShare.GetError() != "" {
@@ -93,22 +98,22 @@ func checkUnlock(info *shieldv1.InspectVaultResponse, requested core.UnlockMode)
 	fmt.Printf("Found vault version %s (%s).\n", info.Version, compatibility)
 
 	keyShare, legacyKey := info.GetKeyShare(), info.GetLegacyMasterKey()
-	migrating := compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration
-	needsKeyring := compatibility == services.VaultCompatible && current == core.UnlockModeKeyring ||
-		migrating && requested != core.UnlockModePIN
-	if needsKeyring && keyShare.GetError() != "" {
+	target := current
+	if requested != "" {
+		target = requested
+	}
+	// Reading a keyring vault and writing one both need the keyring.
+	readsShare := current == core.UnlockModeKeyring &&
+		(compatibility == services.VaultCompatible || compatibility == services.VaultHybridMigration)
+	writesShare := compatibility.NeedsMigration() && target == core.UnlockModeKeyring
+	if (readsShare || writesShare) && keyShare.GetError() != "" {
 		return fmt.Errorf("cannot access the Secret Service key share: %s", keyShare.GetError())
 	}
+	if readsShare && !keyShare.GetValid() {
+		return fmt.Errorf("the keyring key of this vault is missing or invalid; it cannot be unlocked with this keyring")
+	}
 
-	switch compatibility {
-	case services.VaultCompatible:
-		if needsKeyring && !keyShare.GetValid() {
-			return fmt.Errorf("the keyring key of this vault is missing or invalid; it cannot be unlocked with this keyring")
-		}
-		if requested != "" && requested != current {
-			fmt.Printf("%s=%s: the vault will be re-encrypted from %s to %s mode; the current file is kept as a backup.\n", core.EnvUnlockMode, requested, current, requested)
-		}
-	case services.VaultLegacy:
+	if compatibility == services.VaultLegacy {
 		if !legacyKey.GetChecked() {
 			return fmt.Errorf("cannot inspect the legacy master key; the daemon has no legacy keyring adapter")
 		}
@@ -118,9 +123,13 @@ func checkUnlock(info *shieldv1.InspectVaultResponse, requested core.UnlockMode)
 		if !legacyKey.GetExists() {
 			return fmt.Errorf("cannot migrate this vault: the legacy master key is unavailable")
 		}
-		fmt.Println("Legacy master key found in Secret Service; unlock will migrate this vault.")
-	case services.VaultPINMigration:
-		fmt.Println("Unlock will migrate this vault to the current protection.")
+		fmt.Printf("This vault has no PIN yet; choose one for %s mode.\n", target)
+	}
+	switch {
+	case compatibility.NeedsMigration():
+		fmt.Printf("Unlock will migrate this vault to the current format in %s mode; the current file is kept as a backup.\n", target)
+	case compatibility == services.VaultCompatible && target != current:
+		fmt.Printf("%s=%s: the vault will be re-encrypted from %s to %s mode; the current file is kept as a backup.\n", core.EnvUnlockMode, requested, current, requested)
 	}
 	return nil
 }
@@ -144,6 +153,7 @@ func unlock(ctx context.Context, create bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to inspect vault: %w", err)
 	}
+	fmt.Printf("Vault: %s\n", info.GetVaultPath())
 	if create {
 		err = checkSetup(info, requested, reset)
 	} else {
@@ -163,17 +173,24 @@ func unlock(ctx context.Context, create bool) error {
 			return fmt.Errorf("force setup cancelled")
 		}
 	}
-	compatibility := compatibilityNames[info.GetCompatibility()]
-	migrating := compatibility == services.VaultLegacy || compatibility == services.VaultPINMigration
 	pin, err := readPIN("PIN: ")
 	if err != nil {
 		return fmt.Errorf("failed to read PIN: %w", err)
 	}
 	defer clear(pin)
-	if create || migrating {
+	// A PIN is chosen, and typed twice, for a new vault and for vaults that
+	// never had one.
+	compatibility := compatibilityNames[info.GetCompatibility()]
+	if create || compatibility == services.VaultLegacy {
+		mode := setupMode(info, requested)
+		if !create && requested == "" {
+			mode = modeNames[info.GetUnlockMode()]
+		}
+		if err := core.ValidatePIN(pin, mode); err != nil {
+			return err
+		}
 		confirmation, err := readPIN("Confirm PIN: ")
 		if err != nil {
-			clear(confirmation)
 			return fmt.Errorf("failed to read PIN confirmation: %w", err)
 		}
 		matches := bytes.Equal(pin, confirmation)
@@ -181,6 +198,10 @@ func unlock(ctx context.Context, create bool) error {
 		if !matches {
 			return fmt.Errorf("PINs do not match")
 		}
+	}
+	pinTooShort := map[core.UnlockMode]bool{
+		core.UnlockModePIN:     core.ValidatePIN(pin, core.UnlockModePIN) != nil,
+		core.UnlockModeKeyring: core.ValidatePIN(pin, core.UnlockModeKeyring) != nil,
 	}
 
 	fmt.Println("The daemon is deriving the vault key…")
@@ -214,6 +235,9 @@ func unlock(ctx context.Context, create bool) error {
 	}
 	if backupPath != "" {
 		fmt.Printf("Previous vault backup: %s\n", backupPath)
+	}
+	if pinTooShort[modeNames[mode]] {
+		fmt.Printf("Warning: this PIN is shorter than what is now required for %s mode.\n", modeNames[mode])
 	}
 	return nil
 }

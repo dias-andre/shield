@@ -13,13 +13,14 @@ import (
 	"google.golang.org/grpc"
 )
 
-// NewGRPCServer returns a gRPC server with every shield service backed by session.
-func NewGRPCServer(session *Session) *grpc.Server {
+// NewGRPCServer returns a gRPC server with every shield service backed by vaults.
+func NewGRPCServer(vaults *Registry) *grpc.Server {
 	srv := grpc.NewServer()
 	shieldv1.RegisterHealthServiceServer(srv, &healthService{})
-	shieldv1.RegisterVaultServiceServer(srv, &vaultService{session: session})
-	shieldv1.RegisterEntryServiceServer(srv, &entryService{session: session})
-	shieldv1.RegisterCredentialServiceServer(srv, &credentialService{session: session})
+	shieldv1.RegisterVaultServiceServer(srv, &vaultService{vaults: vaults})
+	shieldv1.RegisterEntryServiceServer(srv, &entryService{vaults: vaults})
+	shieldv1.RegisterCredentialServiceServer(srv, &credentialService{vaults: vaults})
+	shieldv1.RegisterBackupServiceServer(srv, &backupService{vaults: vaults})
 	return srv
 }
 

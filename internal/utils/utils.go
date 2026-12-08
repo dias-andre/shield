@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func GetDataPath() (string, error) {
@@ -31,17 +32,17 @@ func GetSocket() string {
 	return filepath.Join(socketDir, "shield.sock")
 }
 
-func GetBackupDir() (string, error) {
-	dataHome := os.Getenv("XDG_DATA_HOME")
-	if dataHome == "" {
+// ExpandPath resolves a leading ~/ and makes the path absolute.
+func ExpandPath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
-		dataHome = filepath.Join(home, ".local", "share")
+		path = filepath.Join(home, rest)
 	}
-	appBackupDir := filepath.Join(dataHome, "shield", ".snapshots")
-	return appBackupDir, nil
+	return filepath.Abs(path)
 }
 
 func GetConfigDir() (string, error) {

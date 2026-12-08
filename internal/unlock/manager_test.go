@@ -2,6 +2,8 @@ package unlock
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/dias-andre/shield/internal/adapters"
+	"github.com/dias-andre/shield/internal/backup"
 	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/keystore"
 	"github.com/dias-andre/shield/internal/keystore/keystoretest"
+	"github.com/dias-andre/shield/internal/migrations"
 	"github.com/dias-andre/shield/internal/services"
 	"github.com/dias-andre/shield/internal/vaultcrypto"
 	"golang.org/x/crypto/argon2"
@@ -32,6 +36,8 @@ type fixture struct {
 
 type legacyKey []byte
 
+var master = legacyKey(bytes.Repeat([]byte{0x5a}, 32))
+
 func (k legacyKey) GetKey() ([]byte, error) { return bytes.Clone(k), nil }
 
 func newFixture(t *testing.T, legacy ...legacyKey) fixture {
@@ -40,12 +46,11 @@ func newFixture(t *testing.T, legacy ...legacyKey) fixture {
 	service := services.NewVaultService(adapters.NewAESEncryptor(), adapters.NewFileSystemStorage(path))
 	keys := &keystoretest.Memory{}
 	options := Options{Params: vaultcrypto.Params{Time: 1, Memory: 64, Threads: 1}}
-	var manager *Manager
+	var source migrations.KeySource
 	if len(legacy) > 0 {
-		manager = NewManager(&service, keys, legacy[0], options)
-	} else {
-		manager = NewManager(&service, keys, nil, options)
+		source = legacy[0]
 	}
+	manager := NewManager(&service, keys, source, backup.New(path, path+".backups", 3), options)
 	return fixture{Manager: manager, keys: keys, service: &service, path: path}
 }
 
@@ -91,6 +96,42 @@ func hasEntry(t *testing.T, result *Result, name string) {
 	}
 }
 
+// writeOld writes a vault with one entry in a format older than 0.5, using the
+// layout and derivation of the releases that produced it.
+func (f fixture) writeOld(t *testing.T, version string, secret string, share []byte) []byte {
+	t.Helper()
+	vault := core.NewVault()
+	vault.Entries["old"] = core.SSHEntry{Name: "old", Host: "old.test"}
+	plain, err := json.Marshal(&vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := bytes.Repeat([]byte{0x31}, 16)
+	var key, header []byte
+	switch version {
+	case "unversioned":
+		key = master
+	case "0.2.0":
+		key, header = master, []byte{'S', 'H', 'L', 'D', 0, 2, 0}
+	case "0.3.0":
+		key = argon2.IDKey([]byte(secret), salt, 3, 64*1024, 2, 32)
+		header = append([]byte{'S', 'H', 'L', 'D', 0, 3, 0}, salt...)
+	case "0.4.0":
+		mac := hmac.New(sha256.New, share)
+		mac.Write([]byte("shield-vault-master-key-v1\x00"))
+		mac.Write(argon2.IDKey([]byte(secret), salt, 3, 64*1024, 2, 32))
+		key = mac.Sum(nil)
+		header = append([]byte{'S', 'H', 'L', 'D', 0, 4, 0}, salt...)
+	}
+	encrypted, err := adapters.NewAESEncryptor().Encrypt(plain, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(header, encrypted...)
+	f.write(t, data)
+	return data
+}
+
 // writeHybrid creates a format 0.4 vault with the shared key-a.
 func (f fixture) writeHybrid(t *testing.T) []byte {
 	t.Helper()
@@ -98,11 +139,7 @@ func (f fixture) writeHybrid(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault := core.NewVault()
-	vault.Entries["old"] = core.SSHEntry{Name: "old", Host: "old.test"}
-	if _, err := f.service.SaveVaultWithPIN(&vault, []byte(secret), share); err != nil {
-		t.Fatal(err)
-	}
+	f.writeOld(t, "0.4.0", secret, share)
 	return share
 }
 
@@ -209,7 +246,7 @@ func TestFailedKeySaveDoesNotTouchTheVault(t *testing.T) {
 
 			ok(t)(f.Create([]byte(secret), pin))
 			original := f.read(t)
-			if _, err := f.Reset([]byte("new"), keyring); err == nil {
+			if _, err := f.Reset([]byte("replacement"), keyring); err == nil {
 				t.Fatal("reset succeeded")
 			}
 			if _, err := f.Unlock([]byte(secret), keyring); err == nil {
@@ -254,8 +291,8 @@ func TestResetKeepsOldKeysSoBackupsStillOpen(t *testing.T) {
 	if len(f.keys.Names()) != 2 {
 		t.Fatalf("expected one key per vault: %v", f.keys.Names())
 	}
-	files, _ := filepath.Glob(f.path + "*")
-	if len(files) != 2 {
+	files, _ := filepath.Glob(f.path + "*/*")
+	if len(files) != 1 {
 		t.Fatalf("reset wrote key material to disk: %v", files)
 	}
 	f.write(t, backup)
@@ -272,23 +309,6 @@ func TestResetWithoutAFileKeepsTheKey(t *testing.T) {
 	ok(t)(f.Reset([]byte("replacement"), keyring))
 	f.write(t, original)
 	ok(t)(f.Unlock([]byte(secret), ""))
-}
-
-func TestHybridVaultStaysInItsFormat(t *testing.T) {
-	f := newFixture(t)
-	share := f.writeHybrid(t)
-	opened := ok(t)(f.Unlock([]byte(secret), keyring))
-	if opened.Open.Version() != "0.4.0" || opened.BackupPath != "" {
-		t.Fatalf("version %s, backup %q", opened.Open.Version(), opened.BackupPath)
-	}
-	f.add(t, opened.Open, "new")
-	f.add(t, opened.Open, "newer")
-	reopened := ok(t)(f.Unlock([]byte(secret), ""))
-	hasEntry(t, reopened, "old")
-	hasEntry(t, reopened, "newer")
-	if kept, _ := f.keys.Get(keystore.LegacyShareName); !bytes.Equal(kept, share) {
-		t.Fatal("key-a changed")
-	}
 }
 
 func TestExplicitModeConvertsTheVault(t *testing.T) {
@@ -344,52 +364,37 @@ func TestSaveRefusesAReplacedFile(t *testing.T) {
 	}
 }
 
-func writeOld(t *testing.T, f fixture, minor byte, salt [16]byte, key []byte) []byte {
-	t.Helper()
-	vault := core.NewVault()
-	vault.Entries["old"] = core.SSHEntry{Name: "old", Host: "old.test"}
-	plain, err := json.Marshal(&vault)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encrypted, err := adapters.NewAESEncryptor().Encrypt(plain, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := &core.RawVault{Version: core.SemVer{Minor: minor}, Salt: salt, Ciphertext: encrypted[12:]}
-	copy(raw.Nonce[:], encrypted[:12])
-	if err := adapters.NewFileSystemStorage(f.path).(core.SupportRawVault).SaveRawVault(raw); err != nil {
-		t.Fatal(err)
-	}
-	return f.read(t)
-}
-
-func TestOldFormatsMigrate(t *testing.T) {
-	master := legacyKey(bytes.Repeat([]byte{0x5a}, 32))
-	var salt [16]byte
-	copy(salt[:], bytes.Repeat([]byte{0x31}, 16))
-	formats := map[string]struct {
-		minor byte
-		salt  [16]byte
-		key   []byte
-	}{
-		"0.2.0": {2, [16]byte{}, master},
-		"0.3.0": {3, salt, argon2.IDKey([]byte(secret), salt[:], 3, 64*1024, 2, 32)},
-	}
-	for version, format := range formats {
-		for _, requested := range []core.UnlockMode{"", pin} {
+func TestOldFormatsMigrateKeepingTheirProtection(t *testing.T) {
+	kept := map[string]core.UnlockMode{"unversioned": keyring, "0.2.0": keyring, "0.3.0": pin, "0.4.0": keyring}
+	for version, mode := range kept {
+		for _, requested := range []core.UnlockMode{"", pin, keyring} {
 			t.Run(version+" "+string(requested), func(t *testing.T) {
 				f := newFixture(t, master)
-				original := writeOld(t, f, format.minor, format.salt, format.key)
-				if requested == pin {
+				var original []byte
+				if version == "0.4.0" {
+					share := f.writeHybrid(t)
+					original = f.read(t)
+					defer func() {
+						if kept, _ := f.keys.Get(keystore.LegacyShareName); !bytes.Equal(kept, share) {
+							t.Error("key-a changed, so the backup can no longer be opened")
+						}
+					}()
+				} else {
+					original = f.writeOld(t, version, secret, nil)
+				}
+				want := requested
+				if want == "" {
+					want = mode
+				}
+				if want == pin && version != "0.4.0" {
 					f.keys.GetErr = keystore.ErrUnavailable
 				}
+
 				result := ok(t)(f.Unlock([]byte(secret), requested))
-				want := map[core.UnlockMode]string{"": "0.4.0", pin: "0.5.0"}[requested]
-				if result.FromVersion != version || result.Open.Version() != want {
-					t.Fatalf("%s -> %s", result.FromVersion, result.Open.Version())
+				if result.Open.Version() != "0.5.0" || result.Open.Mode != want {
+					t.Fatalf("migrated to %s in %s mode, want %s", result.Open.Version(), result.Open.Mode, want)
 				}
-				if backup, _ := os.ReadFile(result.BackupPath); !bytes.Equal(backup, original) {
+				if preserved, _ := os.ReadFile(result.BackupPath); !bytes.Equal(preserved, original) {
 					t.Fatal("original file not preserved")
 				}
 				hasEntry(t, result, "old")
@@ -399,18 +404,121 @@ func TestOldFormatsMigrate(t *testing.T) {
 	}
 }
 
-func TestMigrationDoesNotReplaceAnInvalidKeyA(t *testing.T) {
-	master := legacyKey(bytes.Repeat([]byte{0x5a}, 32))
+func TestFailedMigrationLeavesTheVault(t *testing.T) {
 	f := newFixture(t, master)
-	original := writeOld(t, f, 2, [16]byte{}, master)
-	_ = f.keys.Set(keystore.LegacyShareName, []byte("short"))
-	if _, err := f.Unlock([]byte(secret), ""); !errors.Is(err, keystore.ErrInvalidShare) {
-		t.Fatalf("got %v", err)
+	f.writeHybrid(t)
+	original := f.read(t)
+	check := func(label string, want error) {
+		t.Helper()
+		if _, err := f.Unlock([]byte(secret), ""); !errors.Is(err, want) {
+			t.Errorf("%s: got %v, want %v", label, err, want)
+		}
+		if !bytes.Equal(f.read(t), original) {
+			t.Fatalf("%s: vault file changed", label)
+		}
 	}
+	f.keys.SetErr = keystore.ErrUnavailable
+	check("new key cannot be saved", keystore.ErrUnavailable)
+	f.keys.SetErr = nil
+	_ = f.keys.Set(keystore.LegacyShareName, []byte("short"))
+	check("invalid key-a", keystore.ErrInvalidShare)
 	if kept, _ := f.keys.Get(keystore.LegacyShareName); string(kept) != "short" {
 		t.Fatal("key-a was replaced")
+	}
+	_ = f.keys.Remove(keystore.LegacyShareName)
+	check("missing key-a", keystore.ErrNotFound)
+}
+
+func TestPINLength(t *testing.T) {
+	f := newFixture(t, master)
+	for mode, short := range map[core.UnlockMode]string{keyring: "1234567", pin: "fourteen chars"} {
+		if _, err := f.Create([]byte(short), mode); !errors.Is(err, core.ErrPINTooShort) {
+			t.Errorf("create %s with %q: %v", mode, short, err)
+		}
+		if _, err := f.Reset([]byte(short), mode); !errors.Is(err, core.ErrPINTooShort) {
+			t.Errorf("reset %s with %q: %v", mode, short, err)
+		}
+	}
+	// characters are counted, not bytes
+	ok(t)(f.Create([]byte("çãéíóúâê"), keyring))
+	if _, err := f.Unlock([]byte("çãéíóúâê"), pin); !errors.Is(err, core.ErrPINTooShort) {
+		t.Errorf("a short PIN became the only protection: %v", err)
+	}
+
+	// vaults that already use a short PIN still open and migrate
+	f.writeOld(t, "0.3.0", "1234", nil)
+	if result := ok(t)(f.Unlock([]byte("1234"), "")); result.Open.Mode != pin {
+		t.Fatalf("mode %s", result.Open.Mode)
+	}
+	ok(t)(f.Unlock([]byte("1234"), ""))
+
+	// master-key vaults have no PIN yet, so it must be long enough
+	original := f.writeOld(t, "0.2.0", "", nil)
+	if _, err := f.Unlock([]byte("1234"), ""); !errors.Is(err, core.ErrPINTooShort) {
+		t.Errorf("new PIN of a migrated vault: %v", err)
 	}
 	if !bytes.Equal(f.read(t), original) {
 		t.Fatal("vault file changed")
 	}
+}
+
+func TestRestore(t *testing.T) {
+	f := newFixture(t)
+	first := ok(t)(f.Create([]byte(secret), keyring))
+	f.add(t, first.Open, "a")
+	manual, err := f.CreateBackup()
+	if err != nil || manual.Mode != keyring || manual.Version != "0.5.0" {
+		t.Fatalf("create backup: %+v, %v", manual, err)
+	}
+	ok(t)(f.Reset([]byte("replacement"), keyring))
+	current := f.read(t)
+
+	if _, err := f.Restore(manual.Name, []byte("replacement")); !errors.Is(err, services.ErrDecryptionFailed) {
+		t.Errorf("wrong PIN: %v", err)
+	}
+	if _, err := f.Restore("../keys.vault", []byte(secret)); !errors.Is(err, backup.ErrNotFound) {
+		t.Errorf("unknown backup: %v", err)
+	}
+	if !bytes.Equal(f.read(t), current) {
+		t.Fatal("a failed restore changed the vault")
+	}
+
+	previous, err := f.Restore(manual.Name, []byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, _ := os.ReadFile(previous); !bytes.Equal(kept, current) {
+		t.Fatal("the replaced vault was not preserved")
+	}
+	hasEntry(t, ok(t)(f.Unlock([]byte(secret), "")), "a")
+
+	all, err := f.Backups()
+	if err != nil || len(all) != 3 || all[0].Reason != backup.Restore {
+		t.Fatalf("backups: %+v, %v", all, err)
+	}
+}
+
+// Earlier releases replaced key-a on reset and kept the old one beside the backup.
+func TestRestoreUsesAKeyShareSavedByEarlierReleases(t *testing.T) {
+	f := newFixture(t)
+	oldShare := bytes.Repeat([]byte{0x42}, keystore.ShareSize)
+	data := f.writeOld(t, "0.4.0", secret, oldShare)
+	name := filepath.Base(f.path) + ".pre-migration.1700000000000000000"
+	for path, content := range map[string][]byte{
+		filepath.Join(filepath.Dir(f.path), name):          data,
+		filepath.Join(filepath.Dir(f.path), name+".key-a"): oldShare,
+	} {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = f.keys.Set(keystore.LegacyShareName, bytes.Repeat([]byte{0x43}, keystore.ShareSize))
+	if err := os.Remove(f.path); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.Restore(name, []byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	hasEntry(t, ok(t)(f.Unlock([]byte(secret), "")), "old")
 }

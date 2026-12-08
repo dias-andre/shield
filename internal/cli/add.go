@@ -3,8 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/briandowns/spinner"
@@ -120,7 +118,7 @@ var addServer = &cobra.Command{
 		}
 
 		if core.AuthMethod(authMethod) == core.AuthMethodKey {
-			expandedPath, err := resolvePath(auth)
+			expandedPath, err := utils.ExpandPath(auth)
 			if err != nil {
 				return fmt.Errorf("failed to resolve key path: %w", err)
 			}
@@ -145,7 +143,7 @@ var addServer = &cobra.Command{
 }
 
 func fileExistsValidator(path string) error {
-	fullPath, err := resolvePath(path)
+	fullPath, err := utils.ExpandPath(path)
 	if err != nil {
 		return fmt.Errorf("failed to resolve user path: %w", err)
 	}
@@ -159,19 +157,6 @@ func fileExistsValidator(path string) error {
 		return fmt.Errorf("the path is a directory")
 	}
 	return nil
-}
-
-func resolvePath(path string) (string, error) {
-	path = strings.TrimSpace(path)
-
-	if strings.HasPrefix(path, "~/") {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		path = filepath.Join(homeDir, path[2:])
-	}
-	return filepath.Abs(path)
 }
 
 func init() {

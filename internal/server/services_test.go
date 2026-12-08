@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 
+	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/server/servertest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -22,6 +24,7 @@ type clients struct {
 	vault       shieldv1.VaultServiceClient
 	entries     shieldv1.EntryServiceClient
 	credentials shieldv1.CredentialServiceClient
+	backups     shieldv1.BackupServiceClient
 }
 
 func dial(t *testing.T) (clients, string) {
@@ -37,6 +40,7 @@ func dial(t *testing.T) (clients, string) {
 		vault:       shieldv1.NewVaultServiceClient(conn),
 		entries:     shieldv1.NewEntryServiceClient(conn),
 		credentials: shieldv1.NewCredentialServiceClient(conn),
+		backups:     shieldv1.NewBackupServiceClient(conn),
 	}, socketPath
 }
 
@@ -219,7 +223,7 @@ func TestUnlockModes(t *testing.T) {
 	must(c.entries.GetEntry(ctx, &shieldv1.GetEntryRequest{Name: "prod"}))(t)
 
 	// Saving must not overwrite a file replaced since the unlock.
-	vaultPath, _, _ := strings.Cut(converted.GetBackupPath(), ".pre-migration.")
+	vaultPath := info.GetVaultPath()
 	if err := os.WriteFile(vaultPath, []byte("replaced by someone else"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -227,5 +231,79 @@ func TestUnlockModes(t *testing.T) {
 	wantCode(t, err, codes.FailedPrecondition)
 	if data, _ := os.ReadFile(vaultPath); string(data) != "replaced by someone else" {
 		t.Fatal("the daemon overwrote a replaced vault")
+	}
+}
+
+func names(t *testing.T, ctx context.Context, c clients) []string {
+	t.Helper()
+	var out []string
+	for _, entry := range must(c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{}))(t).GetEntries() {
+		out = append(out, entry.GetName())
+	}
+	return out
+}
+
+func TestBackupsThroughTheService(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+	_, err := c.backups.CreateBackup(ctx, &shieldv1.CreateBackupRequest{})
+	wantCode(t, err, codes.FailedPrecondition)
+
+	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	must(c.entries.CreateEntry(ctx, keyEntry("prod", []byte("key"))))(t)
+	must(c.entries.RemoveEntry(ctx, &shieldv1.RemoveEntryRequest{Name: "prod"}))(t)
+
+	list := must(c.backups.ListBackups(ctx, &shieldv1.ListBackupsRequest{}))(t)
+	if len(list.GetBackups()) != 2 || list.GetBackups()[0].GetReason() != "auto" {
+		t.Fatalf("expected an automatic backup per change: %v", list)
+	}
+	// the newest copy precedes the removal
+	newest := list.GetBackups()[0].GetName()
+	_, err = c.backups.RestoreBackup(ctx, &shieldv1.RestoreBackupRequest{Name: newest, Pin: pin("wrong")})
+	wantCode(t, err, codes.Unauthenticated)
+	_, err = c.backups.RestoreBackup(ctx, &shieldv1.RestoreBackupRequest{Name: "nope", Pin: pin(testPIN)})
+	wantCode(t, err, codes.NotFound)
+	must(c.backups.RestoreBackup(ctx, &shieldv1.RestoreBackupRequest{Name: newest, Pin: pin(testPIN)}))(t)
+
+	_, err = c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{})
+	wantCode(t, err, codes.FailedPrecondition)
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)}))(t)
+	if got := names(t, ctx, c); len(got) != 1 || got[0] != "prod" {
+		t.Fatalf("restored entries: %v", got)
+	}
+}
+
+func TestEachVaultPathHasItsOwnSession(t *testing.T) {
+	c, _ := dial(t)
+	ctx := context.Background()
+	otherPath := filepath.Join(t.TempDir(), "nested", "work.vault")
+	other := metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, otherPath)
+
+	_, err := c.vault.InspectVault(metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, "relative"), &shieldv1.InspectVaultRequest{})
+	wantCode(t, err, codes.InvalidArgument)
+
+	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	must(c.vault.InitializeVault(other, &shieldv1.InitializeVaultRequest{Pin: pin("another long PIN")}))(t)
+	must(c.entries.CreateEntry(other, keyEntry("work", []byte("key"))))(t)
+	if got := names(t, ctx, c); len(got) != 0 {
+		t.Fatalf("default vault sees the other one: %v", got)
+	}
+	if info := must(c.vault.InspectVault(other, &shieldv1.InspectVaultRequest{}))(t); info.GetVaultPath() != otherPath {
+		t.Fatalf("path %q", info.GetVaultPath())
+	}
+	if dir := must(c.backups.ListBackups(other, &shieldv1.ListBackupsRequest{}))(t).GetDirectory(); dir != otherPath+".backups" {
+		t.Fatalf("backup directory %q", dir)
+	}
+
+	// locking one vault leaves the other open; locking without a path locks all
+	must(c.vault.LockVault(other, &shieldv1.LockVaultRequest{}))(t)
+	names(t, ctx, c)
+	_, err = c.entries.ListEntries(other, &shieldv1.ListEntriesRequest{})
+	wantCode(t, err, codes.FailedPrecondition)
+	must(c.vault.UnlockVault(other, &shieldv1.UnlockVaultRequest{Pin: pin("another long PIN")}))(t)
+	must(c.vault.LockVault(ctx, &shieldv1.LockVaultRequest{}))(t)
+	for _, vault := range []context.Context{ctx, other} {
+		_, err = c.entries.ListEntries(vault, &shieldv1.ListEntriesRequest{})
+		wantCode(t, err, codes.FailedPrecondition)
 	}
 }

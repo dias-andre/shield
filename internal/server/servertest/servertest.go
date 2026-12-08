@@ -3,17 +3,13 @@
 package servertest
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/dias-andre/shield/internal/adapters"
 	"github.com/dias-andre/shield/internal/config"
 	"github.com/dias-andre/shield/internal/keystore/keystoretest"
 	"github.com/dias-andre/shield/internal/server"
-	"github.com/dias-andre/shield/internal/services"
-	"github.com/dias-andre/shield/internal/unlock"
 )
 
 // Start serves a locked daemon with no vault until the test ends. It returns a
@@ -28,20 +24,13 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
 	socketPath = filepath.Join(runtimeDir, "shield", "shield.sock")
 
-	dataDir := t.TempDir()
-	vaultPath := filepath.Join(dataDir, "keys.vault")
-	encryptor := adapters.NewAESEncryptor()
-	vault := services.NewVaultService(encryptor, adapters.NewFileSystemStorage(vaultPath))
-	session := server.NewSession(server.SessionConfig{
-		BackupSystem:  adapters.NewLocalFileBackup(filepath.Join(dataDir, ".snapshots"), encryptor, 1),
-		VaultService:  vault,
-		UnlockManager: unlock.NewManager(&vault, &keystoretest.Memory{}, nil, unlock.Options{}),
-		Config: &config.Config{
-			Vault:  config.VaultConfig{StorageDir: vaultPath},
-			Daemon: config.DaemonConfig{UnlockCacheMinutes: 15},
-		},
-	})
-	if err := session.Init(context.Background()); err != nil {
+	vaultPath := filepath.Join(t.TempDir(), "keys.vault")
+	cfg, err := config.DefaultConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaults, err := server.NewVaults(cfg, vaultPath, &keystoretest.Memory{}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,7 +38,7 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grpcServer := server.NewGRPCServer(session)
+	grpcServer := server.NewGRPCServer(vaults)
 	done := make(chan error, 1)
 	go func() { done <- grpcServer.Serve(listener) }()
 	t.Cleanup(func() {
@@ -57,7 +46,7 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 		if err := <-done; err != nil {
 			t.Errorf("serve: %v", err)
 		}
-		session.LockVault()
+		vaults.LockAll()
 	})
 	return runtimeDir, socketPath
 }

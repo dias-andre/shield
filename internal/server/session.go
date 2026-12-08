@@ -2,15 +2,12 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/dias-andre/shield/internal/config"
-	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/services"
 	"github.com/dias-andre/shield/internal/unlock"
 	"google.golang.org/grpc/codes"
@@ -20,73 +17,33 @@ import (
 type Session struct {
 	mu sync.RWMutex
 
-	backupTrigger chan struct{}
-	lockTimer     *time.Timer
+	lockTimer *time.Timer
 	// generation tells a timer that already fired whether it is outdated.
 	generation uint64
 
 	// open is nil while the vault is locked.
 	open *services.OpenVault
 
-	vaultService services.VaultService
+	path         string
+	vaultService *services.VaultService
 	manager      *unlock.Manager
-	backup       core.BackupPort
-	initStore    *services.InitializationStore
 	config       *config.Config
 }
 
 type SessionConfig struct {
-	BackupSystem  core.BackupPort
-	VaultService  services.VaultService
+	Path          string
+	VaultService  *services.VaultService
 	UnlockManager *unlock.Manager
 	Config        *config.Config
 }
 
 func NewSession(cfg SessionConfig) *Session {
 	return &Session{
-		backupTrigger: make(chan struct{}, 1),
-
+		path:         cfg.Path,
 		vaultService: cfg.VaultService,
 		manager:      cfg.UnlockManager,
-		backup:       cfg.BackupSystem,
 		config:       cfg.Config,
-		initStore:    services.NewInitializationStore(filepath.Dir(cfg.Config.Vault.StorageDir)),
 	}
-}
-
-func (s *Session) backupWorker() {
-	for range s.backupTrigger {
-		s.mu.RLock()
-		if s.open == nil {
-			s.mu.RUnlock()
-			continue
-		}
-		vaultCopy := core.NewVault()
-		s.vaultService.CopyVault(&vaultCopy, s.open.Vault)
-		key := s.open.Key()
-		s.mu.RUnlock()
-
-		if err := s.backup.CreateBackup(&vaultCopy, key); err != nil {
-			slog.Error("failed to create backup", "error", err)
-		}
-		clear(key)
-		vaultCopy.Erase()
-	}
-}
-
-func (s *Session) requestAsyncBackup() {
-	select {
-	case s.backupTrigger <- struct{}{}:
-	default:
-	}
-}
-
-func (s *Session) Init(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = ctx
-	s.recordInit(core.InitDeferredLazy, "vault remains locked until PIN unlock")
-	return nil
 }
 
 // openWith runs a vault operation and keeps its result unlocked. Holding the
@@ -147,8 +104,11 @@ func (s *Session) requireUnlocked() error {
 	return nil
 }
 
-// save persists the unlocked vault. The caller holds mu.
+// save backs up the file and persists the unlocked vault. The caller holds mu.
 func (s *Session) save() error {
+	if err := s.manager.BeforeChange(); err != nil {
+		return status.Errorf(codes.Internal, "failed to back up the vault before changing it: %v", err)
+	}
 	err := s.vaultService.Save(s.open)
 	switch {
 	case errors.Is(err, services.ErrVaultChanged):
@@ -157,15 +117,4 @@ func (s *Session) save() error {
 		return status.Errorf(codes.Internal, "failed to save vault: %v", err)
 	}
 	return nil
-}
-
-func (s *Session) recordInit(state core.VaultInitState, reason string) {
-	record := &core.InitializationRecord{
-		State:     state,
-		ErrorMsg:  reason,
-		Timestamp: time.Now(),
-	}
-	if err := s.initStore.Save(record); err != nil {
-		slog.Error("failed to save init record", "error", err)
-	}
 }

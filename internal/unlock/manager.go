@@ -1,11 +1,15 @@
-// Package unlock creates, resets and opens vaults according to their unlock mode.
+// Package unlock creates, opens, migrates and restores vaults according to their
+// unlock mode.
 package unlock
 
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
+	"github.com/dias-andre/shield/internal/adapters"
+	"github.com/dias-andre/shield/internal/backup"
 	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/keystore"
 	"github.com/dias-andre/shield/internal/migrations"
@@ -23,15 +27,16 @@ type Options struct {
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	vault    *services.VaultService
-	keys     keystore.Store
-	legacy   migrations.KeySource
-	upgrader *migrations.Upgrader
-	options  Options
+	mu      sync.Mutex
+	vault   *services.VaultService
+	keys    keystore.Store
+	legacy  migrations.KeySource
+	reader  *migrations.Reader
+	backups *backup.Store
+	options Options
 }
 
-func NewManager(vault *services.VaultService, keys keystore.Store, legacy migrations.KeySource, options Options) *Manager {
+func NewManager(vault *services.VaultService, keys keystore.Store, legacy migrations.KeySource, backups *backup.Store, options Options) *Manager {
 	if options.DefaultMode == "" {
 		options.DefaultMode = core.UnlockModeKeyring
 	}
@@ -42,11 +47,12 @@ func NewManager(vault *services.VaultService, keys keystore.Store, legacy migrat
 		options.Params = vaultcrypto.DefaultParams()
 	}
 	return &Manager{
-		vault:    vault,
-		keys:     keys,
-		legacy:   legacy,
-		upgrader: migrations.NewUpgrader(vault, keys, legacy),
-		options:  options,
+		vault:   vault,
+		keys:    keys,
+		legacy:  legacy,
+		reader:  migrations.NewReader(vault.Crypto(), keys, legacy),
+		backups: backups,
+		options: options,
 	}
 }
 
@@ -119,6 +125,9 @@ func (m *Manager) Create(pin []byte, mode core.UnlockMode) (*Result, error) {
 	if info.Compatibility != services.VaultAbsent {
 		return nil, fmt.Errorf("cannot initialize vault: %s (version %s): %s", info.Compatibility, info.Version, info.Reason)
 	}
+	if err := core.ValidatePIN(pin, m.modeOrDefault(mode)); err != nil {
+		return nil, err
+	}
 	vault := core.NewVault()
 	opened, err := m.write(&vault, pin, mode)
 	if err != nil {
@@ -136,10 +145,13 @@ func (m *Manager) Reset(pin []byte, mode core.UnlockMode) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := core.ValidatePIN(pin, m.modeOrDefault(mode)); err != nil {
+		return nil, err
+	}
 	result := &Result{FromVersion: info.Version}
 	if info.Exists {
-		if result.BackupPath, err = m.vault.BackupVault(); err != nil {
-			return nil, fmt.Errorf("preserve existing vault before reset: %w", err)
+		if result.BackupPath, err = m.preserve(backup.Reset); err != nil {
+			return nil, err
 		}
 	}
 	vault := core.NewVault()
@@ -149,9 +161,9 @@ func (m *Manager) Reset(pin []byte, mode core.UnlockMode) (*Result, error) {
 	return result, nil
 }
 
-// Unlock opens the vault with its own mode, migrating old formats. A requested
-// mode that differs re-encrypts the vault after it was opened, preserving the
-// previous file.
+// Unlock opens the vault. Older formats are migrated, keeping their protection,
+// and a requested mode that differs re-encrypts the vault. The previous file is
+// preserved in both cases.
 func (m *Manager) Unlock(pin []byte, requested core.UnlockMode) (*Result, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -159,128 +171,250 @@ func (m *Manager) Unlock(pin []byte, requested core.UnlockMode) (*Result, error)
 	if err != nil {
 		return nil, err
 	}
-	result := &Result{FromVersion: info.Version}
-	switch info.Compatibility {
-	case services.VaultAbsent:
+	switch {
+	case info.Compatibility == services.VaultAbsent:
 		return nil, fmt.Errorf("no vault exists; initialize it first")
-	case services.VaultCompatible:
-		result.Open, err = m.open(info, pin)
-	case services.VaultPINMigration, services.VaultLegacy:
-		// Going to PIN mode must not depend on the keyring, so it skips the
-		// intermediate format.
-		if requested == core.UnlockModePIN {
-			return m.upgradeToPIN(info, pin)
-		}
-		result.Open, result.BackupPath, err = m.upgrade(info, pin)
-	default:
-		return nil, fmt.Errorf("cannot open vault %s (%s): %s", info.Version, info.Compatibility, info.Reason)
+	case info.Compatibility == services.VaultCompatible:
+		return m.unlockCurrent(info, pin, requested)
+	case info.Compatibility.NeedsMigration():
+		return m.migrate(info, pin, requested)
 	}
+	return nil, fmt.Errorf("cannot open vault %s (%s): %s", info.Version, info.Compatibility, info.Reason)
+}
+
+func (m *Manager) unlockCurrent(info services.VaultInfo, pin []byte, requested core.UnlockMode) (*Result, error) {
+	opened, err := m.openCurrent(m.vault, info, pin)
 	if err != nil {
 		return nil, err
 	}
-
-	if requested == "" || requested == result.Open.Mode {
+	result := &Result{Open: opened, FromVersion: info.Version}
+	if requested == "" || requested == opened.Mode {
 		return result, nil
 	}
-	if err := m.convert(result, pin, requested); err != nil {
-		result.Open.Close()
+	fail := func(err error) (*Result, error) {
+		opened.Close()
 		return nil, fmt.Errorf("convert vault to %s mode: %w", requested, err)
 	}
+	// Dropping the key share leaves the PIN as the only protection.
+	if requested == core.UnlockModePIN {
+		if err := core.ValidatePIN(pin, requested); err != nil {
+			return fail(err)
+		}
+	}
+	if result.BackupPath, err = m.preserve(backup.ModeChange); err != nil {
+		return fail(err)
+	}
+	if result.Open, err = m.write(opened.Vault, pin, requested); err != nil {
+		return fail(err)
+	}
+	opened.WipeKey()
 	return result, nil
 }
 
-func (m *Manager) open(info services.VaultInfo, pin []byte) (*services.OpenVault, error) {
+func (m *Manager) migrate(info services.VaultInfo, pin []byte, requested core.UnlockMode) (*Result, error) {
+	vault, err := m.readOld(m.vault, info, pin, nil)
+	if err != nil {
+		return nil, fmt.Errorf("could not open the old vault; it was left intact: %w", err)
+	}
+	defer func() {
+		if vault != nil {
+			vault.Erase()
+		}
+	}()
+
+	mode := info.Mode
+	if requested != "" {
+		mode = requested
+	}
+	// Master-key vaults had no PIN, so this one is being chosen now.
+	chosen := info.Compatibility == services.VaultLegacy
+	if chosen || mode == core.UnlockModePIN && info.Mode != core.UnlockModePIN {
+		if err := core.ValidatePIN(pin, mode); err != nil {
+			return nil, err
+		}
+	}
+	preserved, err := m.preserve(backup.Migration)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := m.write(vault, pin, mode)
+	if err != nil {
+		return nil, fmt.Errorf("write migrated vault: %w", err)
+	}
+	vault = nil // now owned by opened
+	return &Result{Open: opened, FromVersion: info.Version, BackupPath: preserved}, nil
+}
+
+func (m *Manager) openCurrent(source *services.VaultService, info services.VaultInfo, pin []byte) (*services.OpenVault, error) {
 	var share []byte
 	if info.Mode == core.UnlockModeKeyring {
 		var err error
-		if share, err = keystore.LoadShare(m.keys, shareName(info)); err != nil {
+		if share, err = keystore.LoadShare(m.keys, keystore.ShareName(info.VaultID)); err != nil {
 			return nil, fmt.Errorf("this vault cannot be opened without its keyring key: %w", err)
 		}
 		defer clear(share)
 	}
-
-	var opened *services.OpenVault
-	var err error
-	if info.VaultID != nil {
-		opened, err = m.vault.OpenCurrent(pin, share)
-	} else {
-		opened, err = m.openHybrid(pin, share)
-	}
-	if errors.Is(err, services.ErrDecryptionFailed) {
-		if share != nil {
-			return nil, fmt.Errorf("wrong PIN, damaged vault, or the keyring key does not match it: %w", err)
-		}
-		return nil, fmt.Errorf("wrong PIN or damaged vault: %w", err)
-	}
-	return opened, err
+	opened, err := source.OpenCurrent(pin, share)
+	return opened, explain(err, info.Mode)
 }
 
-func (m *Manager) openHybrid(pin, share []byte) (*services.OpenVault, error) {
-	data, err := m.vault.Snapshot()
+func (m *Manager) readOld(source *services.VaultService, info services.VaultInfo, pin, share []byte) (*core.Vault, error) {
+	data, err := source.Load()
 	if err != nil {
 		return nil, err
 	}
-	vault, key, err := m.vault.GetVaultWithPIN(pin, share)
-	if err != nil {
-		return nil, err
-	}
-	return m.vault.AdoptHybrid(data, vault, key)
+	vault, err := m.reader.Read(data, info, pin, share)
+	return vault, explain(err, info.Mode)
 }
 
-func (m *Manager) upgrade(info services.VaultInfo, pin []byte) (*services.OpenVault, string, error) {
-	migrated, err := m.upgrader.Upgrade(info, pin)
-	if err != nil {
-		return nil, "", err
-	}
-	data, err := m.vault.Snapshot()
-	if err != nil {
-		return nil, "", err
-	}
-	opened, err := m.vault.AdoptHybrid(data, migrated.Vault, migrated.Key)
-	return opened, migrated.BackupPath, err
-}
-
-func (m *Manager) upgradeToPIN(info services.VaultInfo, pin []byte) (*Result, error) {
-	vault, err := m.upgrader.Open(info, pin)
-	if err != nil {
-		return nil, err
-	}
-	backup, err := m.vault.BackupVault()
-	if err != nil {
-		return nil, fmt.Errorf("preserve original vault: %w", err)
-	}
-	opened, err := m.write(vault, pin, core.UnlockModePIN)
-	if err != nil {
-		return nil, fmt.Errorf("write migrated vault: %w", err)
-	}
-	return &Result{Open: opened, FromVersion: info.Version, BackupPath: backup}, nil
-}
-
-func (m *Manager) convert(result *Result, pin []byte, mode core.UnlockMode) error {
-	backup, err := m.vault.BackupVault()
-	if err != nil {
-		return fmt.Errorf("preserve original vault: %w", err)
-	}
-	next, err := m.write(result.Open.Vault, pin, mode)
-	if err != nil {
+func explain(err error, mode core.UnlockMode) error {
+	switch {
+	case !errors.Is(err, services.ErrDecryptionFailed):
 		return err
+	case mode == core.UnlockModeKeyring:
+		return fmt.Errorf("wrong PIN, damaged vault, or the keyring key does not match it: %w", err)
 	}
-	result.Open.WipeKey()
-	result.Open = next
-	// An earlier migration backup holds the older file; keep reporting that one.
-	if result.BackupPath == "" {
-		result.BackupPath = backup
+	return fmt.Errorf("wrong PIN or damaged vault: %w", err)
+}
+
+// Backup is a preserved copy of the vault and how it is protected.
+type Backup struct {
+	backup.Info
+	Version string
+	Mode    core.UnlockMode
+}
+
+func (m *Manager) Backups() ([]Backup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all, err := m.backups.List()
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	out := make([]Backup, 0, len(all))
+	for _, info := range all {
+		source := m.source(info.Path)
+		details, err := source.InspectVault()
+		if err != nil {
+			details = services.VaultInfo{}
+		}
+		out = append(out, Backup{Info: info, Version: details.Version, Mode: details.Mode})
+	}
+	return out, nil
+}
+
+// BackupDir is where new backups are written.
+func (m *Manager) BackupDir() string { return m.backups.Dir() }
+
+func (m *Manager) CreateBackup() (Backup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, err := m.backups.Create(backup.Manual)
+	if err != nil {
+		return Backup{}, err
+	}
+	details, err := m.vault.InspectVault()
+	return Backup{Info: info, Version: details.Version, Mode: details.Mode}, err
+}
+
+// Restore replaces the vault with a backup, after checking that the backup can
+// be opened. The replaced vault is preserved and its path returned.
+func (m *Manager) Restore(name string, pin []byte) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	chosen, err := m.backups.Find(name)
+	if err != nil {
+		return "", err
+	}
+	source := m.source(chosen.Path)
+	info, err := source.InspectVault()
+	if err != nil {
+		return "", err
+	}
+
+	// rewrite is set when the backup depends on a key that is no longer in the
+	// keyring and therefore cannot be copied as it is.
+	var rewrite *core.Vault
+	switch {
+	case info.Compatibility == services.VaultCompatible:
+		opened, err := m.openCurrent(source, info, pin)
+		if err != nil {
+			return "", err
+		}
+		opened.Close()
+	case info.Compatibility.NeedsMigration():
+		vault, err := m.readOld(source, info, pin, nil)
+		// Earlier releases replaced key-a on reset and saved the old one in a
+		// file next to the backup.
+		if err != nil && info.Compatibility == services.VaultHybridMigration {
+			if share, readErr := os.ReadFile(chosen.Path + ".key-a"); readErr == nil && len(share) == keystore.ShareSize {
+				defer clear(share)
+				if vault, err = m.readOld(source, info, pin, share); err == nil {
+					rewrite = vault
+				}
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+		defer vault.Erase()
+	default:
+		return "", fmt.Errorf("backup %q cannot be restored: %s: %s", name, info.Compatibility, info.Reason)
+	}
+
+	data, err := source.Load()
+	if err != nil {
+		return "", err
+	}
+	var preserved string
+	exists, err := m.vault.InspectVault()
+	if err != nil {
+		return "", err
+	}
+	if exists.Exists {
+		if preserved, err = m.preserve(backup.Restore); err != nil {
+			return "", err
+		}
+	}
+	if rewrite != nil {
+		opened, err := m.write(rewrite, pin, core.UnlockModeKeyring)
+		if err != nil {
+			return "", err
+		}
+		opened.WipeKey()
+		return preserved, nil
+	}
+	return preserved, m.vault.Replace(data)
+}
+
+func (m *Manager) source(path string) *services.VaultService {
+	service := services.NewVaultService(m.vault.Crypto(), adapters.NewFileSystemStorage(path))
+	return &service
+}
+
+func (m *Manager) preserve(reason string) (string, error) {
+	info, err := m.backups.Create(reason)
+	if err != nil {
+		return "", fmt.Errorf("preserve existing vault: %w", err)
+	}
+	return info.Path, nil
+}
+
+// BeforeChange makes the automatic backup that precedes an entry change.
+func (m *Manager) BeforeChange() error { return m.backups.BeforeChange() }
+
+func (m *Manager) modeOrDefault(mode core.UnlockMode) core.UnlockMode {
+	if mode == "" {
+		return m.options.DefaultMode
+	}
+	return mode
 }
 
 // write stores vault as a new format 0.5 file. A keyring vault gets its own key
 // share, saved and verified before the file is replaced; the atomic replacement
 // is the only point at which the vault changes.
 func (m *Manager) write(vault *core.Vault, pin []byte, mode core.UnlockMode) (*services.OpenVault, error) {
-	if mode == "" {
-		mode = m.options.DefaultMode
-	}
+	mode = m.modeOrDefault(mode)
 	header, err := vaultfile.NewHeader(m.options.Suite.ID(), mode, m.options.Params)
 	if err != nil {
 		return nil, err

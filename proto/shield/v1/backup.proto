@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package shield.v1;
+
+import "shield/v1/vault.proto";
+
+option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv1";
+
+// BackupService manages copies of the encrypted vault file.
+service BackupService {
+  rpc CreateBackup(CreateBackupRequest) returns (CreateBackupResponse);
+  rpc ListBackups(ListBackupsRequest) returns (ListBackupsResponse);
+  // RestoreBackup replaces the vault with a backup and leaves it locked.
+  rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+}
+
+message Backup {
+  string name = 1;
+  // Why it was made: auto, manual, pre-migration, pre-mode-change, pre-reset or
+  // pre-restore.
+  string reason = 2;
+  int64 created_at_unix = 3;
+  string version = 4;
+  UnlockMode unlock_mode = 5;
+}
+
+message CreateBackupRequest {}
+
+message CreateBackupResponse {
+  Backup backup = 1;
+}
+
+message ListBackupsRequest {}
+
+message ListBackupsResponse {
+  // Newest first.
+  repeated Backup backups = 1;
+  string directory = 2;
+}
+
+message RestoreBackupRequest {
+  string name = 1;
+  // PIN of the backup, checked before anything is replaced.
+  bytes pin = 2;
+}
+
+message RestoreBackupResponse {
+  // Copy of the replaced vault, empty when there was none.
+  string previous_backup_path = 1;
+}

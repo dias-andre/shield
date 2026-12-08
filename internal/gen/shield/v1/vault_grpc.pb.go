@@ -32,6 +32,9 @@ const (
 //
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
+//
+// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
+// an absolute path, or on the daemon's default vault without it.
 type VaultServiceClient interface {
 	InspectVault(ctx context.Context, in *InspectVaultRequest, opts ...grpc.CallOption) (*InspectVaultResponse, error)
 	// InitializeVault creates a new vault and leaves it unlocked.
@@ -41,6 +44,7 @@ type VaultServiceClient interface {
 	// UnlockVault opens the vault, migrating older formats when needed. It checks
 	// the PIN even if the vault is already unlocked.
 	UnlockVault(ctx context.Context, in *UnlockVaultRequest, opts ...grpc.CallOption) (*UnlockVaultResponse, error)
+	// LockVault locks the selected vault, or every vault when none is selected.
 	LockVault(ctx context.Context, in *LockVaultRequest, opts ...grpc.CallOption) (*LockVaultResponse, error)
 }
 
@@ -108,6 +112,9 @@ func (c *vaultServiceClient) LockVault(ctx context.Context, in *LockVaultRequest
 //
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
+//
+// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
+// an absolute path, or on the daemon's default vault without it.
 type VaultServiceServer interface {
 	InspectVault(context.Context, *InspectVaultRequest) (*InspectVaultResponse, error)
 	// InitializeVault creates a new vault and leaves it unlocked.
@@ -117,6 +124,7 @@ type VaultServiceServer interface {
 	// UnlockVault opens the vault, migrating older formats when needed. It checks
 	// the PIN even if the vault is already unlocked.
 	UnlockVault(context.Context, *UnlockVaultRequest) (*UnlockVaultResponse, error)
+	// LockVault locks the selected vault, or every vault when none is selected.
 	LockVault(context.Context, *LockVaultRequest) (*LockVaultResponse, error)
 	mustEmbedUnimplementedVaultServiceServer()
 }

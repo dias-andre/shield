@@ -24,13 +24,14 @@ const (
 type VaultCompatibility int32
 
 const (
-	VaultCompatibility_VAULT_COMPATIBILITY_UNSPECIFIED                   VaultCompatibility = 0
-	VaultCompatibility_VAULT_COMPATIBILITY_ABSENT                        VaultCompatibility = 1
-	VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE                    VaultCompatibility = 2
-	VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED     VaultCompatibility = 3
-	VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED VaultCompatibility = 4
-	VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION           VaultCompatibility = 5
-	VaultCompatibility_VAULT_COMPATIBILITY_INVALID                       VaultCompatibility = 6
+	VaultCompatibility_VAULT_COMPATIBILITY_UNSPECIFIED                      VaultCompatibility = 0
+	VaultCompatibility_VAULT_COMPATIBILITY_ABSENT                           VaultCompatibility = 1
+	VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE                       VaultCompatibility = 2
+	VaultCompatibility_VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED        VaultCompatibility = 3
+	VaultCompatibility_VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED    VaultCompatibility = 4
+	VaultCompatibility_VAULT_COMPATIBILITY_UNSUPPORTED_VERSION              VaultCompatibility = 5
+	VaultCompatibility_VAULT_COMPATIBILITY_INVALID                          VaultCompatibility = 6
+	VaultCompatibility_VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED VaultCompatibility = 7
 )
 
 // Enum value maps for VaultCompatibility.
@@ -43,15 +44,17 @@ var (
 		4: "VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED",
 		5: "VAULT_COMPATIBILITY_UNSUPPORTED_VERSION",
 		6: "VAULT_COMPATIBILITY_INVALID",
+		7: "VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED",
 	}
 	VaultCompatibility_value = map[string]int32{
-		"VAULT_COMPATIBILITY_UNSPECIFIED":                   0,
-		"VAULT_COMPATIBILITY_ABSENT":                        1,
-		"VAULT_COMPATIBILITY_COMPATIBLE":                    2,
-		"VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED":     3,
-		"VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED": 4,
-		"VAULT_COMPATIBILITY_UNSUPPORTED_VERSION":           5,
-		"VAULT_COMPATIBILITY_INVALID":                       6,
+		"VAULT_COMPATIBILITY_UNSPECIFIED":                      0,
+		"VAULT_COMPATIBILITY_ABSENT":                           1,
+		"VAULT_COMPATIBILITY_COMPATIBLE":                       2,
+		"VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED":        3,
+		"VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED":    4,
+		"VAULT_COMPATIBILITY_UNSUPPORTED_VERSION":              5,
+		"VAULT_COMPATIBILITY_INVALID":                          6,
+		"VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED": 7,
 	}
 )
 
@@ -253,8 +256,10 @@ type InspectVaultResponse struct {
 	Suite      string     `protobuf:"bytes,8,opt,name=suite,proto3" json:"suite,omitempty"`
 	// Mode the daemon is configured to use for new vaults.
 	DefaultUnlockMode UnlockMode `protobuf:"varint,9,opt,name=default_unlock_mode,json=defaultUnlockMode,proto3,enum=shield.v1.UnlockMode" json:"default_unlock_mode,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// File this request refers to.
+	VaultPath     string `protobuf:"bytes,10,opt,name=vault_path,json=vaultPath,proto3" json:"vault_path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InspectVaultResponse) Reset() {
@@ -348,6 +353,13 @@ func (x *InspectVaultResponse) GetDefaultUnlockMode() UnlockMode {
 		return x.DefaultUnlockMode
 	}
 	return UnlockMode_UNLOCK_MODE_UNSPECIFIED
+}
+
+func (x *InspectVaultResponse) GetVaultPath() string {
+	if x != nil {
+		return x.VaultPath
+	}
+	return ""
 }
 
 type InitializeVaultRequest struct {
@@ -741,7 +753,7 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"\x06exists\x18\x02 \x01(\bR\x06exists\x12\x14\n" +
 	"\x05valid\x18\x03 \x01(\bR\x05valid\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\"\x15\n" +
-	"\x13InspectVaultRequest\"\xaf\x03\n" +
+	"\x13InspectVaultRequest\"\xce\x03\n" +
 	"\x14InspectVaultResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12C\n" +
@@ -752,7 +764,10 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"\vunlock_mode\x18\a \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
 	"unlockMode\x12\x14\n" +
 	"\x05suite\x18\b \x01(\tR\x05suite\x12E\n" +
-	"\x13default_unlock_mode\x18\t \x01(\x0e2\x15.shield.v1.UnlockModeR\x11defaultUnlockMode\"b\n" +
+	"\x13default_unlock_mode\x18\t \x01(\x0e2\x15.shield.v1.UnlockModeR\x11defaultUnlockMode\x12\x1d\n" +
+	"\n" +
+	"vault_path\x18\n" +
+	" \x01(\tR\tvaultPath\"b\n" +
 	"\x16InitializeVaultRequest\x12\x10\n" +
 	"\x03pin\x18\x01 \x01(\fR\x03pin\x126\n" +
 	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
@@ -779,7 +794,7 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"\vunlock_mode\x18\x02 \x01(\x0e2\x15.shield.v1.UnlockModeR\n" +
 	"unlockMode\"\x12\n" +
 	"\x10LockVaultRequest\"\x13\n" +
-	"\x11LockVaultResponse*\xb5\x02\n" +
+	"\x11LockVaultResponse*\xef\x02\n" +
 	"\x12VaultCompatibility\x12#\n" +
 	"\x1fVAULT_COMPATIBILITY_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aVAULT_COMPATIBILITY_ABSENT\x10\x01\x12\"\n" +
@@ -787,7 +802,8 @@ const file_shield_v1_vault_proto_rawDesc = "" +
 	"-VAULT_COMPATIBILITY_LEGACY_MIGRATION_REQUIRED\x10\x03\x125\n" +
 	"1VAULT_COMPATIBILITY_PIN_FORMAT_MIGRATION_REQUIRED\x10\x04\x12+\n" +
 	"'VAULT_COMPATIBILITY_UNSUPPORTED_VERSION\x10\x05\x12\x1f\n" +
-	"\x1bVAULT_COMPATIBILITY_INVALID\x10\x06*W\n" +
+	"\x1bVAULT_COMPATIBILITY_INVALID\x10\x06\x128\n" +
+	"4VAULT_COMPATIBILITY_HYBRID_FORMAT_MIGRATION_REQUIRED\x10\a*W\n" +
 	"\n" +
 	"UnlockMode\x12\x1b\n" +
 	"\x17UNLOCK_MODE_UNSPECIFIED\x10\x00\x12\x13\n" +

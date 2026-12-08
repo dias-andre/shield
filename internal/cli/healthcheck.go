@@ -3,8 +3,13 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 
+	"github.com/dias-andre/shield/internal/adapters"
+	"github.com/dias-andre/shield/internal/config"
 	"github.com/dias-andre/shield/internal/core"
+	"github.com/dias-andre/shield/internal/services"
+	"github.com/dias-andre/shield/internal/utils"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
@@ -18,6 +23,15 @@ var healthCheckCmd = &cobra.Command{
 		magicBytesPass := true
 		permissionsPass := false
 
+		path, err := selectedVaultPath()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Vault: %s\n", path)
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("cannot read vault: %w", err)
+		}
+		vaultSystem := services.NewVaultService(adapters.NewAESEncryptor(), adapters.NewFileSystemStorage(path))
 		status, err := vaultSystem.CheckVaultHealth()
 		if !status {
 			if errors.Is(err, core.ErrVaultFileCorrupted) {
@@ -56,6 +70,19 @@ var healthCheckCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+// selectedVaultPath resolves the vault the way the daemon does.
+func selectedVaultPath() (string, error) {
+	configDir, err := utils.GetConfigDir()
+	if err != nil {
+		return "", err
+	}
+	cfg, err := config.LoadConfig(configDir)
+	if err != nil {
+		return "", fmt.Errorf("read configuration: %w", err)
+	}
+	return cfg.VaultPath()
 }
 
 func init() {

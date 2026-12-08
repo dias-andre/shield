@@ -12,7 +12,7 @@ import (
 
 type entryService struct {
 	shieldv1.UnimplementedEntryServiceServer
-	session *Session
+	vaults *Registry
 }
 
 var authMethodToProto = map[core.AuthMethod]shieldv1.AuthMethod{
@@ -35,8 +35,11 @@ func errEntryNotFound(name string) error {
 	return status.Errorf(codes.NotFound, "server '%s' not found", name)
 }
 
-func (e *entryService) ListEntries(context.Context, *shieldv1.ListEntriesRequest) (*shieldv1.ListEntriesResponse, error) {
-	s := e.session
+func (e *entryService) ListEntries(ctx context.Context, _ *shieldv1.ListEntriesRequest) (*shieldv1.ListEntriesResponse, error) {
+	s, err := e.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -49,8 +52,11 @@ func (e *entryService) ListEntries(context.Context, *shieldv1.ListEntriesRequest
 	return reply, nil
 }
 
-func (e *entryService) GetEntry(_ context.Context, req *shieldv1.GetEntryRequest) (*shieldv1.GetEntryResponse, error) {
-	s := e.session
+func (e *entryService) GetEntry(ctx context.Context, req *shieldv1.GetEntryRequest) (*shieldv1.GetEntryResponse, error) {
+	s, err := e.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -64,14 +70,17 @@ func (e *entryService) GetEntry(_ context.Context, req *shieldv1.GetEntryRequest
 	return &shieldv1.GetEntryResponse{Entry: entryToProto(req.GetName(), entry)}, nil
 }
 
-func (e *entryService) CreateEntry(_ context.Context, req *shieldv1.CreateEntryRequest) (*shieldv1.CreateEntryResponse, error) {
+func (e *entryService) CreateEntry(ctx context.Context, req *shieldv1.CreateEntryRequest) (*shieldv1.CreateEntryResponse, error) {
 	name := req.GetEntry().GetName()
 	authType, known := authMethodFromProto[req.GetAuthMethod()]
 	if !known {
 		return nil, status.Error(codes.InvalidArgument, "unknown authentication method")
 	}
 
-	s := e.session
+	s, err := e.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -99,14 +108,16 @@ func (e *entryService) CreateEntry(_ context.Context, req *shieldv1.CreateEntryR
 		delete(s.open.Vault.Entries, name)
 		return nil, err
 	}
-	s.requestAsyncBackup()
 	slog.Info("SSH entry created", "name", name, "auth", authType)
 	return &shieldv1.CreateEntryResponse{}, nil
 }
 
-func (e *entryService) RemoveEntry(_ context.Context, req *shieldv1.RemoveEntryRequest) (*shieldv1.RemoveEntryResponse, error) {
+func (e *entryService) RemoveEntry(ctx context.Context, req *shieldv1.RemoveEntryRequest) (*shieldv1.RemoveEntryResponse, error) {
 	name := req.GetName()
-	s := e.session
+	s, err := e.vaults.session(ctx)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -123,7 +134,6 @@ func (e *entryService) RemoveEntry(_ context.Context, req *shieldv1.RemoveEntryR
 		slog.Error("failed to remove entry", "name", name, "error", err)
 		return nil, err
 	}
-	s.requestAsyncBackup()
 	slog.Info("entry removed", "name", name)
 	return &shieldv1.RemoveEntryResponse{}, nil
 }

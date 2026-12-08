@@ -13,21 +13,18 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dias-andre/shield/internal/adapters"
+	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
-	"github.com/dias-andre/shield/internal/services"
 	"github.com/dias-andre/shield/internal/utils"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-var (
-	vaultSystem  services.VaultService
-	globalClient *daemonClient
-)
+var globalClient *daemonClient
 
 // daemonClient groups the stubs sharing one connection to the daemon.
 type daemonClient struct {
@@ -36,6 +33,7 @@ type daemonClient struct {
 	vault       shieldv1.VaultServiceClient
 	entries     shieldv1.EntryServiceClient
 	credentials shieldv1.CredentialServiceClient
+	backups     shieldv1.BackupServiceClient
 }
 
 var rootCmd = &cobra.Command{
@@ -44,17 +42,6 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	Version:       "0.2.0",
 	Short:         "Tool for managing encrypted SSH keys",
-}
-
-func init() {
-	datapath, err := utils.GetDataPath()
-	if err != nil {
-		fmt.Println("Failed to load configuration")
-		os.Exit(1)
-	}
-	encryptor := adapters.NewAESEncryptor()
-	repo := adapters.NewFileSystemStorage(datapath)
-	vaultSystem = services.NewVaultService(encryptor, repo)
 }
 
 // connectDaemon prepares the daemon client. The socket is only dialed on the
@@ -67,7 +54,7 @@ func connectDaemon() error {
 	// UID, so the transport needs no TLS.
 	conn, err := grpc.NewClient("unix:"+utils.GetSocket(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithUnaryInterceptor(readableErrors),
+		grpc.WithChainUnaryInterceptor(readableErrors, selectVault),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to connect to shield daemon: %w", err)
@@ -78,6 +65,7 @@ func connectDaemon() error {
 		vault:       shieldv1.NewVaultServiceClient(conn),
 		entries:     shieldv1.NewEntryServiceClient(conn),
 		credentials: shieldv1.NewCredentialServiceClient(conn),
+		backups:     shieldv1.NewBackupServiceClient(conn),
 	}
 	return nil
 }
@@ -100,6 +88,18 @@ func readableErrors(ctx context.Context, method string, req, reply any, cc *grpc
 		return daemonError{status.Convert(err)}
 	}
 	return nil
+}
+
+// selectVault tells the daemon which vault SHIELD_VAULT_PATH names.
+func selectVault(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	if configured := os.Getenv(core.EnvVaultPath); configured != "" {
+		path, err := utils.ExpandPath(configured)
+		if err != nil {
+			return fmt.Errorf("%s: %w", core.EnvVaultPath, err)
+		}
+		ctx = metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, path)
+	}
+	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
 func closeDaemon() {
