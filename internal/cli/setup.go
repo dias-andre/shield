@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/AlecAivazis/survey/v2"
 	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/services"
@@ -51,20 +52,37 @@ var modeValues = map[core.UnlockMode]shieldv1.UnlockMode{
 	core.UnlockModeKeyring: shieldv1.UnlockMode_UNLOCK_MODE_KEYRING,
 }
 
+// chooseMode asks how a new vault is unlocked. It is a variable so tests can run
+// without a terminal.
+var chooseMode = func(preferred core.UnlockMode) (core.UnlockMode, error) {
+	fmt.Printf(`
+How should the vault be unlocked?
+
+  %-8s PIN plus a key kept in your system keyring. A copy of the vault file is
+           useless without that key, and losing the keyring loses the vault.
+  %-8s PIN only. No keyring needed and the file can move to another machine,
+           so it requires a long passphrase (%d characters or more).
+
+`, core.UnlockModeKeyring, core.UnlockModePIN, core.MinSolePINLength)
+	var chosen string
+	prompt := &survey.Select{
+		Message: "Unlock method:",
+		Options: []string{string(core.UnlockModeKeyring), string(core.UnlockModePIN)},
+		Default: string(preferred),
+	}
+	if err := survey.AskOne(prompt, &chosen); err != nil {
+		return "", fmt.Errorf("choose the unlock method (or set %s): %w", core.EnvUnlockMode, err)
+	}
+	return core.UnlockMode(chosen), nil
+}
+
 var modeDescriptions = map[core.UnlockMode]string{
 	core.UnlockModePIN:     "pin (the PIN is the only protection of the vault file, so use a long passphrase)",
 	core.UnlockModeKeyring: "keyring (PIN plus a key kept in the Secret Service)",
 }
 
-func setupMode(info *shieldv1.InspectVaultResponse, requested core.UnlockMode) core.UnlockMode {
-	if requested != "" {
-		return requested
-	}
-	return modeNames[info.GetDefaultUnlockMode()]
-}
-
-// checkSetup refuses a setup that cannot succeed before asking for a PIN.
-func checkSetup(info *shieldv1.InspectVaultResponse, requested core.UnlockMode, reset bool) error {
+// checkSetup refuses a setup that cannot succeed before asking anything.
+func checkSetup(info *shieldv1.InspectVaultResponse, reset bool) error {
 	compatibility := compatibilityNames[info.GetCompatibility()]
 	if !reset && compatibility != services.VaultAbsent {
 		if info.Exists {
@@ -72,17 +90,21 @@ func checkSetup(info *shieldv1.InspectVaultResponse, requested core.UnlockMode, 
 		}
 		return fmt.Errorf("setup refused: vault state is %s: %s", compatibility, info.Reason)
 	}
-	mode := setupMode(info, requested)
-	// An existing PIN vault is inspected without touching the keyring, so the
-	// daemon reports keyring problems when it creates the key.
-	if keyShare := info.GetKeyShare(); mode == core.UnlockModeKeyring && keyShare.GetError() != "" {
-		return fmt.Errorf("cannot access the Secret Service: %s (set %s=%s to create a vault protected only by a PIN)", keyShare.GetError(), core.EnvUnlockMode, core.UnlockModePIN)
-	}
 	if reset && info.Exists {
 		fmt.Printf("Force setup will replace vault version %s. The daemon will preserve a recovery copy first.\n", info.Version)
 		if legacyKey := info.GetLegacyMasterKey(); compatibility == services.VaultLegacy && legacyKey.GetChecked() && !legacyKey.GetExists() {
 			fmt.Println("The old master key is unavailable; this backup is preserved, but it cannot be decrypted unless that key is recovered.")
 		}
+	}
+	return nil
+}
+
+// checkSetupMode refuses a mode this machine cannot provide, before asking for a PIN.
+func checkSetupMode(info *shieldv1.InspectVaultResponse, mode core.UnlockMode) error {
+	// An existing PIN vault is inspected without touching the keyring, so the
+	// daemon reports keyring problems when it creates the key.
+	if keyShare := info.GetKeyShare(); mode == core.UnlockModeKeyring && keyShare.GetError() != "" {
+		return fmt.Errorf("cannot access the Secret Service: %s (choose the %s method to create a vault without the keyring)", keyShare.GetError(), core.UnlockModePIN)
 	}
 	fmt.Printf("Unlock mode: %s.\n", modeDescriptions[mode])
 	return nil
@@ -155,7 +177,7 @@ func unlock(ctx context.Context, create bool) error {
 	}
 	fmt.Printf("Vault: %s\n", info.GetVaultPath())
 	if create {
-		err = checkSetup(info, requested, reset)
+		err = checkSetup(info, reset)
 	} else {
 		err = checkUnlock(info, requested)
 	}
@@ -173,6 +195,16 @@ func unlock(ctx context.Context, create bool) error {
 			return fmt.Errorf("force setup cancelled")
 		}
 	}
+	if create {
+		if requested == "" {
+			if requested, err = chooseMode(modeNames[info.GetDefaultUnlockMode()]); err != nil {
+				return err
+			}
+		}
+		if err := checkSetupMode(info, requested); err != nil {
+			return err
+		}
+	}
 	pin, err := readPIN("PIN: ")
 	if err != nil {
 		return fmt.Errorf("failed to read PIN: %w", err)
@@ -182,8 +214,8 @@ func unlock(ctx context.Context, create bool) error {
 	// never had one.
 	compatibility := compatibilityNames[info.GetCompatibility()]
 	if create || compatibility == services.VaultLegacy {
-		mode := setupMode(info, requested)
-		if !create && requested == "" {
+		mode := requested
+		if mode == "" {
 			mode = modeNames[info.GetUnlockMode()]
 		}
 		if err := core.ValidatePIN(pin, mode); err != nil {
@@ -227,11 +259,14 @@ func unlock(ctx context.Context, create bool) error {
 
 	switch {
 	case reset:
-		fmt.Printf("A fresh vault has been created and unlocked (%s mode).\n", modeNames[mode])
+		fmt.Printf("A fresh vault has been created (%s mode).\n", modeNames[mode])
 	case create:
-		fmt.Printf("Vault initialized and unlocked (%s mode).\n", modeNames[mode])
+		fmt.Printf("Vault created (%s mode).\n", modeNames[mode])
 	default:
 		fmt.Printf("Vault unlocked (%s mode).\n", modeNames[mode])
+	}
+	if create {
+		fmt.Println("The vault is locked. Run `shield unlock` and enter your PIN to confirm it.")
 	}
 	if backupPath != "" {
 		fmt.Printf("Previous vault backup: %s\n", backupPath)

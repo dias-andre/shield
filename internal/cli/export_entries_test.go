@@ -117,6 +117,7 @@ func TestExportEntriesAgainstDaemon(t *testing.T) {
 		return path
 	}
 	mustRun(t, "setup")
+	mustRun(t, "unlock")
 	mustRun(t, "add", "server", "web", "deploy", "web.test:2222", write("k1", "SECRET-ONE\n"))
 	mustRun(t, "add", "server", "db", "admin", "db.test", write("k2", "SECRET-TWO\n"))
 	mustRun(t, "add", "server", "../evil", "root", "evil.test", write("k3", "SECRET-THREE\n"))

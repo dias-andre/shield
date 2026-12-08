@@ -48,13 +48,14 @@ Layering is ports and adapters: interfaces in `internal/core/ports.go`, implemen
 
 - `internal/keystore` is the only code that talks to the OS keyring. Its helpers never overwrite an item; keep it that way, since backups depend on old keys.
 - `internal/unlock.Manager` owns create, reset, unlock, migration, mode changes and restore. `internal/migrations` only reads old formats; everything is written as 0.5.0.
-- Unlock mode is `pin` or `keyring`. The CLI sends `SHIELD_UNLOCK_MODE` only when set. Unset means the `unlock.mode` config for new vaults and "keep the vault's mode" on unlock; a different explicit mode re-encrypts.
+- Unlock mode is `pin` or `keyring`. The CLI sends `SHIELD_UNLOCK_MODE` only when set. Unset means `setup` asks (preselecting the `unlock.mode` config) and "keep the vault's mode" on unlock; a different explicit mode re-encrypts.
 - `internal/vaultcrypto` has the derivation (Argon2id, then HKDF-SHA-512 with the key share) and the encryption suites. Suite IDs are stored on disk: never reuse one.
 - Format 0.5.0 (`internal/vaultfile`) authenticates its header; each keyring vault uses its own item `key-a/<vault id>`.
 - Unlock migrates unversioned, 0.1-0.2 (legacy master key), 0.3 (PIN only) and 0.4 (shared `key-a`) vaults, keeping their protection unless a mode is requested.
 - `core.ValidatePIN` applies only to newly chosen PINs and to PINs becoming the sole protection. Existing short PINs must keep opening.
 - `internal/backup` copies the encrypted file. Only `auto` copies are rotated.
 - A `services.OpenVault` carries its own key and header. `Save` refuses if the file changed since it was read.
+- Creating or resetting a vault leaves it locked (`Session.replaceWith`): only unlock keeps a key in memory.
 - The daemon starts locked and holds the open vault until `shield lock` or the `unlock_cache_minutes` timer. Unlock, reset and entry writes are serialized by `Session.mu`.
 - Anything that replaces an existing vault must preserve the original file first.
 

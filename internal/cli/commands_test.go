@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/server/servertest"
 )
 
@@ -73,6 +74,15 @@ func stubPIN(t *testing.T, value *string) {
 	original := readPIN
 	readPIN = func(string) ([]byte, error) { return []byte(*value), nil }
 	t.Cleanup(func() { readPIN = original })
+	stubMode(t)
+}
+
+// stubMode answers the unlock method question with the preselected mode.
+func stubMode(t *testing.T) {
+	t.Helper()
+	original := chooseMode
+	chooseMode = func(preferred core.UnlockMode) (core.UnlockMode, error) { return preferred, nil }
+	t.Cleanup(func() { chooseMode = original })
 }
 
 // fakeSSH puts stand-ins for ssh and ssh-add on PATH that record their calls.
@@ -114,9 +124,14 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	_, err := run(t, "", "unlock")
 	wantError(t, err, "run `shield setup` first")
 
-	mustRun(t, "setup")
+	if out := mustRun(t, "setup"); !strings.Contains(out, "vault is locked") {
+		t.Fatalf("setup: %s", out)
+	}
 	_, err = run(t, "", "setup")
 	wantError(t, err, "vault already exists")
+	_, err = run(t, "", "ls")
+	wantError(t, err, "vault is locked")
+	mustRun(t, "unlock")
 
 	mustRun(t, "add", "server", "prod", "ubuntu", "example.test:2222", keyPath)
 	_, err = run(t, "", "add", "server", "prod", "ubuntu", "example.test", keyPath)
@@ -179,7 +194,7 @@ func TestUnlockModeFromEnvironment(t *testing.T) {
 	wantError(t, err, "SHIELD_UNLOCK_MODE: invalid unlock mode")
 
 	t.Setenv("SHIELD_UNLOCK_MODE", "pin")
-	if out := mustRun(t, "setup"); !strings.Contains(out, "unlocked (pin mode)") {
+	if out := mustRun(t, "setup"); !strings.Contains(out, "created (pin mode)") {
 		t.Fatalf("setup: %s", out)
 	}
 	// Without the variable the vault keeps its mode, despite the keyring default.
@@ -197,7 +212,7 @@ func TestUnlockModeFromEnvironment(t *testing.T) {
 
 	t.Setenv("SHIELD_UNLOCK_MODE", "")
 	out, err = run(t, "RESET\n", "setup", "--force")
-	if err != nil || !strings.Contains(out, "unlocked (keyring mode)") {
+	if err != nil || !strings.Contains(out, "created (keyring mode)") {
 		t.Fatalf("reset with the configured default: %v\n%s", err, out)
 	}
 }
@@ -222,6 +237,7 @@ func TestBackupAndVaultPathCommands(t *testing.T) {
 	if _, err := os.Stat(vaultPath); err != nil {
 		t.Fatalf("vault not written to the selected path: %v", err)
 	}
+	mustRun(t, "unlock")
 	if out := mustRun(t, "verify"); !strings.Contains(out, "Vault: "+vaultPath) {
 		t.Fatalf("verify: %s", out)
 	}

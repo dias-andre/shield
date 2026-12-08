@@ -63,7 +63,7 @@ func (v *vaultService) InspectVault(ctx context.Context, _ *shieldv1.InspectVaul
 }
 
 func (v *vaultService) InitializeVault(ctx context.Context, req *shieldv1.InitializeVaultRequest) (*shieldv1.InitializeVaultResponse, error) {
-	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Create)
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Create, (*Session).replaceWith)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (v *vaultService) InitializeVault(ctx context.Context, req *shieldv1.Initia
 }
 
 func (v *vaultService) ResetVault(ctx context.Context, req *shieldv1.ResetVaultRequest) (*shieldv1.ResetVaultResponse, error) {
-	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Reset)
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Reset, (*Session).replaceWith)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (v *vaultService) ResetVault(ctx context.Context, req *shieldv1.ResetVaultR
 }
 
 func (v *vaultService) UnlockVault(ctx context.Context, req *shieldv1.UnlockVaultRequest) (*shieldv1.UnlockVaultResponse, error) {
-	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Unlock)
+	result, err := v.open(ctx, req.GetPin(), req.GetUnlockMode(), (*unlock.Manager).Unlock, (*Session).openWith)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaul
 
 // open validates the request, runs the operation, maps its failure to a status
 // code and wipes the PIN. The mode of the returned result is safe to read.
-func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.UnlockMode, operation func(*unlock.Manager, []byte, core.UnlockMode) (*unlock.Result, error)) (*unlock.Result, error) {
+func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.UnlockMode, operation func(*unlock.Manager, []byte, core.UnlockMode) (*unlock.Result, error), keep func(*Session, func() (*unlock.Result, error)) (*unlock.Result, error)) (*unlock.Result, error) {
 	defer clear(pin)
 	if len(pin) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
@@ -127,7 +127,7 @@ func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.
 		return nil, status.Error(codes.InvalidArgument, "unknown unlock mode")
 	}
 	s := v.session
-	result, err := s.openWith(func() (*unlock.Result, error) { return operation(s.manager, pin, mode) })
+	result, err := keep(s, func() (*unlock.Result, error) { return operation(s.manager, pin, mode) })
 	switch {
 	case errors.Is(err, services.ErrDecryptionFailed):
 		return nil, status.Error(codes.Unauthenticated, err.Error())

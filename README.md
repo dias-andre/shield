@@ -148,7 +148,8 @@ shieldd
 Initialize your vault with a PIN (in the default mode, Shield also creates a key in your system keyring)
 
 ```bash
-shield setup
+shield setup     # asks for the unlock method and a PIN
+shield unlock    # confirm the PIN: setup leaves the vault locked
 ```
 
 Add a new server interactively:
@@ -176,7 +177,8 @@ shield connect aws-prod
 | `keyring` (default) | PIN and a key in the Secret Service | Losing the keyring means losing the vault. |
 | `pin` | PIN only | Works without a keyring and the file can be moved to another machine. Use a long passphrase: it is the only protection of the file. |
 
-`SHIELD_UNLOCK_MODE` selects the mode:
+`shield setup` asks which one to use. Setting `SHIELD_UNLOCK_MODE` answers in
+advance, and changes the mode of an existing vault on unlock:
 
 ```bash
 SHIELD_UNLOCK_MODE=pin shield setup     # create a PIN-only vault
@@ -184,8 +186,8 @@ SHIELD_UNLOCK_MODE=keyring shield unlock  # unlock and switch an existing vault
 shield unlock                            # keeps the vault's mode
 ```
 
-Without the variable, new vaults use the mode in `~/.config/shield/config.toml`
-and existing vaults keep theirs. Switching mode re-encrypts the vault and keeps
+Without the variable, `setup` preselects the mode in
+`~/.config/shield/config.toml` and existing vaults keep theirs. Switching mode re-encrypts the vault and keeps
 the previous file next to it. That backup is still protected the old way, so
 delete it once you no longer need it.
 

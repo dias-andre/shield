@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CLI cannot select another one.
 - Minimum length for new PINs: 8 characters, or 15 when the PIN is the only
   protection.
-- Unlock modes `pin` and `keyring`, chosen with `SHIELD_UNLOCK_MODE` or
-  `unlock.mode` in `config.toml`.
+- Unlock modes `pin` and `keyring`. `shield setup` explains both and asks which
+  to use, unless `SHIELD_UNLOCK_MODE` is set.
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
   selectable encryption suites, including a hybrid with ML-KEM-1024.
 - The JSON inside the vault now carries a `schema_version`. Vaults written
@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `shield unlock` migrates older vaults to format 0.5.0, which
   older releases cannot read. The old file is kept as a backup.
 - `vault.storage_dir` and `backup.dir` in `config.toml` are now honoured.
+- `shield setup` leaves the vault locked; run `shield unlock` to confirm the PIN.
 - **Breaking:** vault commands now need the `shieldd` daemon running.
 - The Arch Linux package also installs the daemon and its systemd user unit.
 - Building from source requires Go 1.26 or newer.

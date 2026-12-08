@@ -11,9 +11,10 @@ option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv
 // cannot choose another.
 service VaultService {
   rpc InspectVault(InspectVaultRequest) returns (InspectVaultResponse);
-  // InitializeVault creates a new vault and leaves it unlocked.
+  // InitializeVault creates a new vault and leaves it locked.
   rpc InitializeVault(InitializeVaultRequest) returns (InitializeVaultResponse);
-  // ResetVault replaces the vault with an empty one, preserving a backup.
+  // ResetVault replaces the vault with an empty one, preserving a backup, and
+  // leaves it locked.
   rpc ResetVault(ResetVaultRequest) returns (ResetVaultResponse);
   // UnlockVault opens the vault, migrating older formats when needed. It checks
   // the PIN even if the vault is already unlocked.

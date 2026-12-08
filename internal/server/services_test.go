@@ -71,6 +71,12 @@ func keyEntry(name string, key []byte) *shieldv1.CreateEntryRequest {
 	}
 }
 
+func createUnlocked(t *testing.T, ctx context.Context, c clients) {
+	t.Helper()
+	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)}))(t)
+}
+
 func TestPing(t *testing.T) {
 	c, _ := dial(t)
 	reply := must(c.health.Ping(context.Background(), &shieldv1.PingRequest{Number: 21}))(t)
@@ -129,6 +135,9 @@ func TestVaultLifecycle(t *testing.T) {
 	wantCode(t, err, codes.InvalidArgument)
 
 	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	_, err = c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{})
+	wantCode(t, err, codes.FailedPrecondition) // creating does not unlock
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)}))(t)
 	info = must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t)
 	if info.GetCompatibility() != shieldv1.VaultCompatibility_VAULT_COMPATIBILITY_COMPATIBLE || !info.GetKeyShare().GetValid() {
 		t.Fatalf("unexpected inspection after setup: %v", info)
@@ -153,6 +162,9 @@ func TestVaultLifecycle(t *testing.T) {
 	if _, err := os.Stat(reset.GetBackupPath()); err != nil {
 		t.Fatalf("reset backup: %v", err)
 	}
+	_, err = c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{})
+	wantCode(t, err, codes.FailedPrecondition) // neither does resetting
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin("replacement PIN")}))(t)
 	list = must(c.entries.ListEntries(ctx, &shieldv1.ListEntriesRequest{}))(t)
 	if len(list.GetEntries()) != 0 {
 		t.Fatalf("reset vault is not empty: %v", list)
@@ -162,7 +174,7 @@ func TestVaultLifecycle(t *testing.T) {
 func TestEntriesAndCredentials(t *testing.T) {
 	c, _ := dial(t)
 	ctx := context.Background()
-	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	createUnlocked(t, ctx, c)
 	key := []byte("-----BEGIN KEY-----\n\x00\xff\n-----END KEY-----\n")
 
 	must(c.entries.CreateEntry(ctx, keyEntry("prod", key)))(t)
@@ -203,6 +215,7 @@ func TestUnlockModes(t *testing.T) {
 	_, err := c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN), UnlockMode: 99})
 	wantCode(t, err, codes.InvalidArgument)
 	created := must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	must(c.vault.UnlockVault(ctx, &shieldv1.UnlockVaultRequest{Pin: pin(testPIN)}))(t)
 	info := must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t)
 	if created.GetUnlockMode() != keyringMode || info.GetUnlockMode() != keyringMode ||
 		info.GetDefaultUnlockMode() != keyringMode || info.GetSuite() != "mlkem1024-aes256gcm" {
@@ -248,7 +261,7 @@ func TestBackupsThroughTheService(t *testing.T) {
 	_, err := c.backups.CreateBackup(ctx, &shieldv1.CreateBackupRequest{})
 	wantCode(t, err, codes.FailedPrecondition)
 
-	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	createUnlocked(t, ctx, c)
 	must(c.entries.CreateEntry(ctx, keyEntry("prod", []byte("key"))))(t)
 	must(c.entries.RemoveEntry(ctx, &shieldv1.RemoveEntryRequest{Name: "prod"}))(t)
 

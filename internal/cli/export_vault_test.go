@@ -47,6 +47,7 @@ func TestExportVaultAgainstDaemon(t *testing.T) {
 	sticky := pin
 	stubPIN(t, &sticky)
 	mustRun(t, "setup")
+	mustRun(t, "unlock")
 	keyPath := filepath.Join(work, "id")
 	if err := os.WriteFile(keyPath, []byte("PRIVATE KEY\n"), 0o600); err != nil {
 		t.Fatal(err)

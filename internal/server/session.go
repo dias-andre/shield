@@ -52,6 +52,36 @@ func NewSession(cfg SessionConfig) *Session {
 func (s *Session) openWith(operation func() (*unlock.Result, error)) (*unlock.Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	result, err := s.run(operation)
+	if err != nil {
+		return nil, err
+	}
+	s.open = result.Open
+	minutes := s.config.Daemon.UnlockCacheMinutes
+	if minutes <= 0 {
+		minutes = 15
+	}
+	generation := s.generation
+	s.lockTimer = time.AfterFunc(time.Duration(minutes)*time.Minute, func() { s.expire(generation) })
+	return result, nil
+}
+
+// replaceWith runs an operation that writes a new vault and leaves it locked: the
+// key is wiped at once, so the user has to prove they know the PIN by unlocking.
+func (s *Session) replaceWith(operation func() (*unlock.Result, error)) (*unlock.Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result, err := s.run(operation)
+	if err != nil {
+		return nil, err
+	}
+	result.Open.Close()
+	return result, nil
+}
+
+// run performs a vault operation and drops whatever was unlocked before it. The
+// caller holds mu.
+func (s *Session) run(operation func() (*unlock.Result, error)) (*unlock.Result, error) {
 	result, err := operation()
 	if err != nil {
 		return nil, err
@@ -60,13 +90,6 @@ func (s *Session) openWith(operation func() (*unlock.Result, error)) (*unlock.Re
 		slog.Info("previous vault file preserved", "from_version", result.FromVersion, "to_version", result.Open.Version(), "backup", result.BackupPath)
 	}
 	s.close()
-	s.open = result.Open
-	minutes := s.config.Daemon.UnlockCacheMinutes
-	if minutes <= 0 {
-		minutes = 15
-	}
-	generation := s.generation
-	s.lockTimer = time.AfterFunc(time.Duration(minutes)*time.Minute, func() { s.expire(generation) })
 	return result, nil
 }
 
