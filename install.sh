@@ -9,6 +9,7 @@ VERSION=${SHIELD_VERSION:-$DEFAULT_VERSION}
 BIN_DIR=${SHIELD_BIN_DIR:-"${HOME:?HOME must be set}/.local/bin"}
 SYSTEMD_DIR=${SHIELD_SYSTEMD_DIR:-"${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"}
 START_SERVICE=${SHIELD_START_SERVICE:-1}
+LIST_VERSIONS=0
 
 usage() {
     cat <<'EOF'
@@ -18,7 +19,8 @@ Usage: install.sh [options]
 
 Options:
   --repo OWNER/REPOSITORY  GitHub repository (default: dias-andre/shield)
-  --version VERSION        Release tag (default: 0.2.0)
+  --version VERSION        Release tag, e.g. 0.1.0 (default: 0.2.0)
+  --list-versions          Print the published release tags and exit
   --bin-dir DIR            Binary directory (default: ~/.local/bin)
   --systemd-dir DIR        User unit directory (default: ~/.config/systemd/user)
   --no-start               Install the unit without enabling or starting it
@@ -26,6 +28,9 @@ Options:
 
 Environment equivalents: SHIELD_REPO, SHIELD_VERSION, SHIELD_BIN_DIR,
 SHIELD_SYSTEMD_DIR, SHIELD_START_SERVICE (0 or 1).
+
+Releases from before the daemon existed contain only the shield binary: those
+are installed without the systemd unit.
 EOF
 }
 
@@ -35,6 +40,7 @@ while [ "$#" -gt 0 ]; do
         --version) VERSION=${2:?--version requires a value}; shift 2 ;;
         --bin-dir) BIN_DIR=${2:?--bin-dir requires a value}; shift 2 ;;
         --systemd-dir) SYSTEMD_DIR=${2:?--systemd-dir requires a value}; shift 2 ;;
+        --list-versions) LIST_VERSIONS=1; shift ;;
         --no-start) START_SERVICE=0; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -48,6 +54,17 @@ esac
 case "$VERSION" in
     *[!A-Za-z0-9._-]*|'') echo "Invalid release version: $VERSION" >&2; exit 2 ;;
 esac
+
+if [ "$LIST_VERSIONS" = 1 ]; then
+    command -v curl >/dev/null 2>&1 || { echo "Required command not found: curl" >&2; exit 1; }
+    releases=$(curl --fail --location --silent --show-error \
+        "https://api.github.com/repos/${REPO}/releases?per_page=100") || {
+        echo "Could not list the releases of $REPO." >&2
+        exit 1
+    }
+    printf '%s\n' "$releases" | grep -o '"tag_name": *"[^"]*"' | sed 's/.*: *"//; s/"$//'
+    exit 0
+fi
 case "$BIN_DIR$SYSTEMD_DIR" in
     *' '*) echo "Install paths containing spaces are not supported by the systemd unit." >&2; exit 2 ;;
 esac
@@ -84,8 +101,13 @@ TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/shield-install.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
 echo "Downloading Shield ${VERSION} for Linux/${GOARCH}..."
-curl --fail --location --silent --show-error "$BASE_URL/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE"
-curl --fail --location --silent --show-error "$BASE_URL/sha256sums.txt" -o "$TMP_DIR/sha256sums.txt"
+missing_release() {
+    echo "Could not download Shield ${VERSION} for linux/${GOARCH} from $REPO." >&2
+    echo "Run with --list-versions to see the published releases." >&2
+    exit 1
+}
+curl --fail --location --silent --show-error "$BASE_URL/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE" || missing_release
+curl --fail --location --silent --show-error "$BASE_URL/sha256sums.txt" -o "$TMP_DIR/sha256sums.txt" || missing_release
 EXPECTED_SUM=$(awk -v file="$ARCHIVE" '$2 == file { print $1; exit }' "$TMP_DIR/sha256sums.txt")
 if [ -z "$EXPECTED_SUM" ]; then
     echo "No checksum found for $ARCHIVE in the release." >&2
@@ -96,32 +118,54 @@ printf '%s  %s\n' "$EXPECTED_SUM" "$TMP_DIR/$ARCHIVE" | sha256sum --check --stat
     exit 1
 }
 
-mkdir -p "$TMP_DIR/unpacked" "$BIN_DIR" "$SYSTEMD_DIR"
+mkdir -p "$TMP_DIR/unpacked" "$BIN_DIR"
 tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR/unpacked"
-[ -f "$TMP_DIR/unpacked/shield" ] && [ -f "$TMP_DIR/unpacked/shldd" ] || {
-    echo "The release archive must contain shield and shldd." >&2
+[ -f "$TMP_DIR/unpacked/shield" ] || {
+    echo "The release archive must contain shield." >&2
     exit 1
 }
+# Releases from before the daemon existed ship only the CLI.
+HAS_DAEMON=0
+[ -f "$TMP_DIR/unpacked/shldd" ] && HAS_DAEMON=1
+if [ "$HAS_DAEMON" = 1 ] && [ "$START_SERVICE" = 1 ]; then
+    command -v systemctl >/dev/null 2>&1 || {
+        echo "systemctl is required to enable the user service; use --no-start to skip." >&2
+        exit 1
+    }
+fi
 install -m 0755 "$TMP_DIR/unpacked/shield" "$BIN_DIR/shield"
-install -m 0755 "$TMP_DIR/unpacked/shldd" "$BIN_DIR/shldd"
 
-echo "Installing the systemd user unit..."
-curl --fail --location --silent --show-error "$UNIT_URL" -o "$TMP_DIR/shield.service"
-awk -v bindir="$BIN_DIR" '
-    /^ExecStart=@SHIELD_BIN_DIR@\/shldd$/ { print "ExecStart=" bindir "/shldd"; next }
-    { print }
-' \
-    "$TMP_DIR/shield.service" > "$TMP_DIR/shield.service.installed"
-install -m 0644 "$TMP_DIR/shield.service.installed" "$SYSTEMD_DIR/shield.service"
+if [ "$HAS_DAEMON" = 1 ]; then
+    install -m 0755 "$TMP_DIR/unpacked/shldd" "$BIN_DIR/shldd"
 
-if [ "$START_SERVICE" = 1 ]; then
-    echo "Enabling and starting the Shield user service..."
-    systemctl --user daemon-reload
-    systemctl --user enable --now shield.service
+    echo "Installing the systemd user unit..."
+    mkdir -p "$SYSTEMD_DIR"
+    curl --fail --location --silent --show-error "$UNIT_URL" -o "$TMP_DIR/shield.service" || {
+        echo "Could not download the systemd unit for ${VERSION} ($UNIT_URL)." >&2
+        exit 1
+    }
+    awk -v bindir="$BIN_DIR" '
+        /^ExecStart=@SHIELD_BIN_DIR@\/shldd$/ { print "ExecStart=" bindir "/shldd"; next }
+        { print }
+    ' \
+        "$TMP_DIR/shield.service" > "$TMP_DIR/shield.service.installed"
+    install -m 0644 "$TMP_DIR/shield.service.installed" "$SYSTEMD_DIR/shield.service"
+
+    if [ "$START_SERVICE" = 1 ]; then
+        echo "Enabling and starting the Shield user service..."
+        systemctl --user daemon-reload
+        systemctl --user enable --now shield.service
+    fi
+else
+    echo "Shield ${VERSION} predates the daemon: installed the CLI only, without a systemd unit."
 fi
 
 case ":${PATH:-}:" in
     *":$BIN_DIR:"*) ;;
     *) echo "Add $BIN_DIR to PATH to run 'shield' from your shell." ;;
 esac
-echo "Shield ${VERSION} installed in $BIN_DIR. Run: shield setup"
+if [ "$HAS_DAEMON" = 1 ]; then
+    echo "Shield ${VERSION} installed in $BIN_DIR. Run: shield setup"
+else
+    echo "Shield ${VERSION} installed in $BIN_DIR."
+fi

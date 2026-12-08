@@ -60,6 +60,8 @@ Layering is ports and adapters: interfaces in `internal/core/ports.go`, implemen
 
 The format version is independent of the app version (`internal/cli/root.go`, `Makefile`, `install.sh`).
 
+Releases are signed with `scripts/release.sh` (SSH signature over `sha256sums.txt`, namespace `shield-release`, keys in `signing/allowed_signers`) and checked with `scripts/verify-release.sh`. Neither uploads anything.
+
 ## Known gaps
 
 Check these before relying on the related behavior:
