@@ -10,6 +10,7 @@ import (
 
 	"github.com/dias-andre/shield/internal/adapters"
 	"github.com/dias-andre/shield/internal/config"
+	"github.com/dias-andre/shield/internal/keystore"
 	"github.com/dias-andre/shield/internal/migrations"
 	"github.com/dias-andre/shield/internal/server"
 	"github.com/dias-andre/shield/internal/services"
@@ -43,15 +44,8 @@ func getHostSession() *server.Session {
 	encryptor := adapters.NewAESEncryptor()
 	backup := adapters.NewLocalFileBackup(backupPath, encryptor, uint8(cfg.Backup.MaxKeep))
 	service := services.NewVaultService(encryptor, storage)
-	keyShare, keyShareErr := adapters.NewPartedKeyring()
-	if keyShareErr != nil {
-		slog.Warn("Secret Service key share unavailable; setup/unlock requiring key-a will fail", "error", keyShareErr)
-	}
-	legacyMasterKey, legacyKeyErr := adapters.NewKeyringSystem()
-	if legacyKeyErr != nil {
-		slog.Warn("legacy master key unavailable; legacy vault migration will not be available", "error", legacyKeyErr)
-	}
-	migrationManager := migrations.NewManager(&service, keyShare, legacyMasterKey)
+	keyShare := keystore.Item{Store: keystore.NewSecretService(""), Name: keystore.LegacyShareName}
+	migrationManager := migrations.NewManager(&service, keyShare, keystore.LegacyMasterKey{})
 
 	host := server.NewSession(server.SessionConfig{
 		BackupSystem:     backup,

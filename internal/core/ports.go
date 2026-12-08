@@ -19,15 +19,6 @@ type EncryptorPort interface {
 	GetMinimumVaultSize() int64
 }
 
-type KeySystemPort interface {
-	GetKey() ([]byte, error)
-	SaveKey([]byte) error
-}
-
-type Lockable interface {
-	Lock() error
-}
-
 type StoragePort interface {
 	Save(v []byte) error
 	Load() ([]byte, error)
