@@ -29,7 +29,7 @@ I believe Shield is a strong candidate for enhancing your daily workflow.
 
 ### Linux (user install)
 
-The installer places `shield` and `shldd` in `~/.local/bin`, installs the
+The installer places `shield` and `shieldd` in `~/.local/bin`, installs the
 systemd user unit in `~/.config/systemd/user`, and enables the daemon without
 requiring `sudo`. It downloads a versioned release archive and verifies its
 SHA-256 checksum.
@@ -103,9 +103,10 @@ Arch Linux users can compile and install Shield directly using the provided `PKG
 git clone https://github.com/dias-andre/shield.git
 cd shield
 
-# If you placed the PKGBUILD inside a specific folder (e.g., packaging/), cd into it first.
-# Then, compile and install:
 makepkg -sic
+
+# The package installs the CLI, the daemon and its systemd user unit
+systemctl --user enable --now shield.service
 ```
 
 ### Pre-built Binaries

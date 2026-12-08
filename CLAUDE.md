@@ -7,7 +7,7 @@ Shield is a Linux-only Go tool that keeps SSH credentials in a local encrypted v
 ## Commands
 
 ```bash
-./build.sh                  # dev build: target/shldd (daemon) and target/cli (CLI)
+./build.sh                  # dev build: target/shieldd (daemon) and target/cli (CLI)
 make release                # static amd64/arm64 tarballs + sha256sums.txt in target/dist/
 make proto                  # regenerate internal/gen from proto/ (needs protoc)
 make test                   # go test -race ./...
@@ -73,5 +73,3 @@ Check these before relying on the related behavior:
 - `shield verify` always reports bad permissions (`Mode().Type().Perm()` is always 0, and the CLI's `permissionsPass` starts as `false`).
 - `vault_load_mode`, `keyring_timeout_seconds` and `backup.thread_limit` in the config file are not used.
 - `shield connect` runs `ssh-add -D` afterwards, removing every key in the user's agent.
-- The daemon binary is `shldd` in `Makefile`, `install.sh` and `shield.service`, but `shieldd` in the source directory, README and CLI messages.
-- `PKGBUILD` still targets 0.1.0 and a root-level `main` package.

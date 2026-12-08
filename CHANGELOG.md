@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Arch Linux package installs the daemon and its systemd user unit along with
+  the CLI.
 - `install.sh` can install releases that predate the daemon (such as `0.1.0`):
   it installs only the CLI instead of failing.
 - Resetting no longer replaces the key of an existing vault or writes it to disk.

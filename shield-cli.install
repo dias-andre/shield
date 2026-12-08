@@ -1,0 +1,12 @@
+post_install() {
+  echo "Start the Shield daemon for your user (not as root):"
+  echo "  systemctl --user daemon-reload"
+  echo "  systemctl --user enable --now shield.service"
+  echo "Then run: shield setup"
+}
+
+post_upgrade() {
+  echo "Restart the Shield daemon to use the new version:"
+  echo "  systemctl --user daemon-reload"
+  echo "  systemctl --user restart shield.service"
+}
