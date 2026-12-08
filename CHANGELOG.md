@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
   selectable encryption suites, including a hybrid with ML-KEM-1024.
 
+- `shield export entries` writes the servers as JSON or an ssh config without
+  secrets; `--include-keys --dir` also writes the private keys as plaintext
+  files into a new directory, after confirmation.
+
 ### Fixed
 
 - Resetting no longer replaces the key of an existing vault or writes it to disk.

@@ -42,6 +42,8 @@ Tests for the services and CLI commands use `internal/server/servertest`, which 
 
 Layering is ports and adapters: interfaces in `internal/core/ports.go`, implementations in `internal/adapters`, orchestration in `internal/services`. Reading the version header is an optional interface (`SupportRawVault`) that `VaultService` type-asserts on the storage port.
 
+`shield export entries` (`internal/cli/export_entries.go`) uses only existing RPCs (`ListEntries`, `GetCredentials`), so it adds no contract. Key files are named from the entry name reduced to `[A-Za-z0-9._-]` and opened with `O_EXCL`, and ssh-config values are checked against an allow-list: entry names come from the user and must never reach a path or an ssh option unfiltered.
+
 ### Key management and vault format
 
 - `internal/keystore` is the only code that talks to the OS keyring. Its helpers never overwrite an item; keep it that way, since backups depend on old keys.

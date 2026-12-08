@@ -194,6 +194,33 @@ in older backups until those are deleted.
 Vaults written by earlier releases are migrated by `shield unlock`, which keeps
 their protection (PIN only, or PIN and keyring) and a copy of the old file.
 
+## Exporting entries
+
+`shield export entries` writes the servers in the vault to stdout without any
+secret (name, user, host and port):
+
+```bash
+shield export entries > servers.json                  # JSON, format "shield-entries" v1
+shield export entries --format ssh-config >> ~/.ssh/config   # Host blocks
+```
+
+Entries whose name, user or host contain characters that ssh would interpret
+(spaces, `*`, `?`, quotes, newlines) are left out of the ssh config, with a
+warning, so an entry can never change what the generated config means.
+
+To leave Shield with your keys, `--include-keys` writes the private keys as
+**plaintext files** into a new directory, together with the document:
+
+```bash
+shield export entries --include-keys --dir ~/shield-export --format ssh-config
+```
+
+The directory must not exist yet (it is created with mode 0700, files with 0600),
+shield asks for confirmation unless you pass `--yes`, and the ssh config
+references the key files with `IdentityFile`. This undoes the point of keeping
+keys in the vault: delete the directory as soon as you have imported the keys
+elsewhere.
+
 ## Development
 
 The gRPC contracts are in `proto/shield/v1/`. After changing them, regenerate the
