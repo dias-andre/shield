@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shield export vault FILE`: a copy re-encrypted to `pin` mode that opens on
+  another machine (`--raw` copies the file as it is). Adds the `ExportVault` RPC.
 - `shield backup create|list|restore`, with an automatic backup before every
   change.
 - `SHIELD_VAULT_PATH` to select the vault file.

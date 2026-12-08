@@ -277,6 +277,41 @@ func explain(err error, mode core.UnlockMode) error {
 	return fmt.Errorf("wrong PIN or damaged vault: %w", err)
 }
 
+// Export returns a copy of the vault that opens with exportPIN alone, so it can
+// be moved to a machine that has none of this one's keyring items. The vault on
+// disk, its key share and the unlocked session are not touched, and the copy is a
+// vault of its own (new salt and identifier). pin opens the vault being exported;
+// only vaults in the current format are exported, older ones must be unlocked
+// first so that they are migrated.
+func (m *Manager) Export(pin, exportPIN []byte) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, err := m.vault.InspectVault()
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case info.Compatibility == services.VaultAbsent:
+		return nil, fmt.Errorf("no vault exists; initialize it first")
+	case info.Compatibility != services.VaultCompatible:
+		return nil, fmt.Errorf("cannot export vault %s (%s): unlock it first so that it is migrated to the current format", info.Version, info.Compatibility)
+	}
+	// The copy has no second factor, so its PIN must be strong enough alone.
+	if err := core.ValidatePIN(exportPIN, core.UnlockModePIN); err != nil {
+		return nil, err
+	}
+	opened, err := m.openCurrent(m.vault, info, pin)
+	if err != nil {
+		return nil, err
+	}
+	defer opened.Close()
+	header, err := vaultfile.NewHeader(m.options.Suite.ID(), core.UnlockModePIN, m.options.Params)
+	if err != nil {
+		return nil, err
+	}
+	return m.vault.SealCurrent(opened.Vault, header, exportPIN, nil)
+}
+
 // Backup is a preserved copy of the vault and how it is protected.
 type Backup struct {
 	backup.Info

@@ -60,6 +60,8 @@ Layering is ports and adapters: interfaces in `internal/core/ports.go`, implemen
 
 - The JSON sealed inside the file has its own `schema_version` (`core.CurrentSchemaVersion`), independent of the file format. Read and write it only through `internal/schema`: `Decode` upgrades older documents (an absent field is schema 0, kept as a frozen, unexported legacy type in `schema/legacy.go`) and refuses newer ones with `ErrUnsupportedSchema`; `Encode` always stamps the current version. Unlocking never rewrites the file; the upgrade is saved with the next change. To add a schema version follow the steps in the `internal/schema` package doc, and raise the file format version too when an older release would drop data on save.
 
+`shield export vault` asks the daemon (`VaultService.ExportVault` → `unlock.Manager.Export`) to seal the open vault again in `pin` mode with a new vault ID and PIN; the original file and keyring items are untouched. `--raw` copies the file without the daemon.
+
 The format version is independent of the app version (`internal/cli/root.go`, `Makefile`, `install.sh`).
 
 Releases are signed with `scripts/release.sh` (SSH signature over `sha256sums.txt`, namespace `shield-release`, keys in `signing/allowed_signers`) and checked with `scripts/verify-release.sh`. Neither uploads anything.
