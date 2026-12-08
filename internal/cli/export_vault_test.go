@@ -33,12 +33,11 @@ func runExportVault(t *testing.T, args ...string) (string, error) {
 }
 
 func TestExportVaultAgainstDaemon(t *testing.T) {
-	runtimeDir, _ := servertest.Start(t)
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
-	t.Setenv("HOME", t.TempDir())
 	work := t.TempDir()
 	home := filepath.Join(work, "home.vault")
-	t.Setenv("SHIELD_VAULT_PATH", home)
+	runtimeDir, _ := servertest.StartAt(t, home)
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	t.Setenv("HOME", t.TempDir())
 
 	const pin = "correct horse battery"
 	const exportPIN = "a different long passphrase"
@@ -85,8 +84,9 @@ func TestExportVaultAgainstDaemon(t *testing.T) {
 			t.Fatal("exporting changed the vault")
 		}
 
-		// "Another machine": a vault path that has only the exported file.
-		t.Setenv("SHIELD_VAULT_PATH", dest)
+		// "Another machine": a daemon whose vault is the exported file.
+		otherRuntime, _ := servertest.StartAt(t, dest)
+		t.Setenv("XDG_RUNTIME_DIR", otherRuntime)
 		stubPINs(t, exportPIN)
 		if out := mustRun(t, "unlock"); !strings.Contains(out, "unlocked (pin mode)") {
 			t.Fatalf("unlock: %s", out)
@@ -101,7 +101,6 @@ func TestExportVaultAgainstDaemon(t *testing.T) {
 		stubPINs(t, pin) // the PIN of the original vault does not open the copy
 		_, err = run(t, "", "unlock")
 		wantError(t, err, "unlock failed")
-		t.Setenv("SHIELD_VAULT_PATH", home)
 	})
 
 	t.Run("works while the vault is locked", func(t *testing.T) {

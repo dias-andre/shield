@@ -16,6 +16,12 @@ import (
 // directory to use as XDG_RUNTIME_DIR and the path of the socket inside it.
 func Start(t testing.TB) (runtimeDir, socketPath string) {
 	t.Helper()
+	return StartAt(t, filepath.Join(t.TempDir(), "keys.vault"))
+}
+
+// StartAt is Start for a daemon whose vault is at vaultPath.
+func StartAt(t testing.TB, vaultPath string) (runtimeDir, socketPath string) {
+	t.Helper()
 	// t.TempDir can exceed the length limit of Unix socket paths.
 	runtimeDir, err := os.MkdirTemp("", "shld")
 	if err != nil {
@@ -24,12 +30,11 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 	t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
 	socketPath = filepath.Join(runtimeDir, "shield", "shield.sock")
 
-	vaultPath := filepath.Join(t.TempDir(), "keys.vault")
 	cfg, err := config.DefaultConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	vaults, err := server.NewVaults(cfg, vaultPath, &keystoretest.Memory{}, nil)
+	session, err := server.NewVault(cfg, vaultPath, &keystoretest.Memory{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +43,7 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grpcServer := server.NewGRPCServer(vaults)
+	grpcServer := server.NewGRPCServer(session)
 	done := make(chan error, 1)
 	go func() { done <- grpcServer.Serve(listener) }()
 	t.Cleanup(func() {
@@ -46,7 +51,7 @@ func Start(t testing.TB) (runtimeDir, socketPath string) {
 		if err := <-done; err != nil {
 			t.Errorf("serve: %v", err)
 		}
-		vaults.LockAll()
+		session.LockVault()
 	})
 	return runtimeDir, socketPath
 }

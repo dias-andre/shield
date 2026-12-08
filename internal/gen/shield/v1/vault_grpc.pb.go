@@ -34,8 +34,8 @@ const (
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
 //
-// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
-// an absolute path, or on the daemon's default vault without it.
+// Every service acts on the one vault the daemon was started with; a client
+// cannot choose another.
 type VaultServiceClient interface {
 	InspectVault(ctx context.Context, in *InspectVaultRequest, opts ...grpc.CallOption) (*InspectVaultResponse, error)
 	// InitializeVault creates a new vault and leaves it unlocked.
@@ -45,7 +45,7 @@ type VaultServiceClient interface {
 	// UnlockVault opens the vault, migrating older formats when needed. It checks
 	// the PIN even if the vault is already unlocked.
 	UnlockVault(ctx context.Context, in *UnlockVaultRequest, opts ...grpc.CallOption) (*UnlockVaultResponse, error)
-	// LockVault locks the selected vault, or every vault when none is selected.
+	// LockVault locks the vault.
 	LockVault(ctx context.Context, in *LockVaultRequest, opts ...grpc.CallOption) (*LockVaultResponse, error)
 	// ExportVault returns a copy of the vault protected by export_pin alone, so it
 	// opens on any machine without this one's keyring. The vault on disk, its key
@@ -128,8 +128,8 @@ func (c *vaultServiceClient) ExportVault(ctx context.Context, in *ExportVaultReq
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
 //
-// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
-// an absolute path, or on the daemon's default vault without it.
+// Every service acts on the one vault the daemon was started with; a client
+// cannot choose another.
 type VaultServiceServer interface {
 	InspectVault(context.Context, *InspectVaultRequest) (*InspectVaultResponse, error)
 	// InitializeVault creates a new vault and leaves it unlocked.
@@ -139,7 +139,7 @@ type VaultServiceServer interface {
 	// UnlockVault opens the vault, migrating older formats when needed. It checks
 	// the PIN even if the vault is already unlocked.
 	UnlockVault(context.Context, *UnlockVaultRequest) (*UnlockVaultResponse, error)
-	// LockVault locks the selected vault, or every vault when none is selected.
+	// LockVault locks the vault.
 	LockVault(context.Context, *LockVaultRequest) (*LockVaultResponse, error)
 	// ExportVault returns a copy of the vault protected by export_pin alone, so it
 	// opens on any machine without this one's keyring. The vault on disk, its key

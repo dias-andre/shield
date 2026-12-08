@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another machine (`--raw` copies the file as it is). Adds the `ExportVault` RPC.
 - `shield backup create|list|restore`, with an automatic backup before every
   change.
-- `SHIELD_VAULT_PATH` to select the vault file.
+- `SHIELD_VAULT_PATH`, read by the daemon, to select the vault file it serves.
 - Minimum length for new PINs: 8 characters, or 15 when the PIN is the only
   protection.
 - Unlock modes `pin` and `keyring`, chosen with `SHIELD_UNLOCK_MODE` or

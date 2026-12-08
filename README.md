@@ -204,18 +204,22 @@ Restart the daemon after editing the file.
 New PINs need at least 8 characters in `keyring` mode and 15 in `pin` mode. Any
 characters are accepted. Vaults that already have a shorter PIN still open.
 
-## Choosing the vault file
+## Vault location
 
-`SHIELD_VAULT_PATH` selects another vault. Each one is unlocked on its own;
-`shield lock` without the variable locks all of them.
+The daemon decides which vault it serves: its `SHIELD_VAULT_PATH`, then
+`vault.storage_dir` in `config.toml`, then `$XDG_DATA_HOME/shield/keys.vault`.
+The CLI cannot select another one; setting the variable for a `shield` command
+has no effect.
 
-```bash
-SHIELD_VAULT_PATH=~/vaults/work.vault shield setup
-SHIELD_VAULT_PATH=~/vaults/work.vault shield ls
+To change it for the installed service, add the variable to the unit with
+`systemctl --user edit shield.service`:
+
+```ini
+[Service]
+Environment=SHIELD_VAULT_PATH=%h/vaults/work.vault
 ```
 
-Without it the daemon uses its own `SHIELD_VAULT_PATH`, then `vault.storage_dir`
-in `config.toml`, then `$XDG_DATA_HOME/shield/keys.vault`.
+Then run `systemctl --user restart shield.service`.
 
 ## Backups and migrations
 
@@ -229,8 +233,7 @@ shield backup list
 shield backup restore <name>   # asks for the backup's PIN, then run `shield unlock`
 ```
 
-The default vault keeps them in `backup.dir` and any other vault in
-`<vault file>.backups/`. A backup in `keyring` mode needs its key in your keyring:
+They are kept in `backup.dir`, or in `.snapshots/` next to the vault. A backup in `keyring` mode needs its key in your keyring:
 copying the files alone to another machine is not enough. Removed entries remain
 in older backups until those are deleted.
 
@@ -270,8 +273,8 @@ elsewhere.
 machine. The copy is re-encrypted to `pin` mode, so it needs only its own PIN
 (at least 15 characters) and no keyring key. You are asked for the PIN of the
 current vault, then for the new PIN twice. The vault itself is not changed and
-`FILE` must not exist yet. Copy it to the other machine's vault path
-(`SHIELD_VAULT_PATH`) and run `shield unlock`.
+`FILE` must not exist yet. Copy it to the vault path of the other machine's daemon
+and run `shield unlock`.
 
 `--raw` copies the encrypted file as it is, without asking for a PIN. A vault in
 keyring mode will not open from that copy without this machine's keyring key.

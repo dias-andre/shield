@@ -7,8 +7,8 @@ option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv
 // VaultService manages the vault lifecycle: inspection, creation, locking and
 // unlocking.
 //
-// Every service acts on the vault named by the "shield-vault-path-bin" metadata,
-// an absolute path, or on the daemon's default vault without it.
+// Every service acts on the one vault the daemon was started with; a client
+// cannot choose another.
 service VaultService {
   rpc InspectVault(InspectVaultRequest) returns (InspectVaultResponse);
   // InitializeVault creates a new vault and leaves it unlocked.
@@ -18,7 +18,7 @@ service VaultService {
   // UnlockVault opens the vault, migrating older formats when needed. It checks
   // the PIN even if the vault is already unlocked.
   rpc UnlockVault(UnlockVaultRequest) returns (UnlockVaultResponse);
-  // LockVault locks the selected vault, or every vault when none is selected.
+  // LockVault locks the vault.
   rpc LockVault(LockVaultRequest) returns (LockVaultResponse);
   // ExportVault returns a copy of the vault protected by export_pin alone, so it
   // opens on any machine without this one's keyring. The vault on disk, its key

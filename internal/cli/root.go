@@ -13,14 +13,12 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/utils"
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -54,7 +52,7 @@ func connectDaemon() error {
 	// UID, so the transport needs no TLS.
 	conn, err := grpc.NewClient("unix:"+utils.GetSocket(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithChainUnaryInterceptor(readableErrors, selectVault),
+		grpc.WithChainUnaryInterceptor(readableErrors),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to connect to shield daemon: %w", err)
@@ -88,18 +86,6 @@ func readableErrors(ctx context.Context, method string, req, reply any, cc *grpc
 		return daemonError{status.Convert(err)}
 	}
 	return nil
-}
-
-// selectVault tells the daemon which vault SHIELD_VAULT_PATH names.
-func selectVault(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-	if configured := os.Getenv(core.EnvVaultPath); configured != "" {
-		path, err := utils.ExpandPath(configured)
-		if err != nil {
-			return fmt.Errorf("%s: %w", core.EnvVaultPath, err)
-		}
-		ctx = metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, path)
-	}
-	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
 func closeDaemon() {

@@ -203,11 +203,13 @@ func TestUnlockModeFromEnvironment(t *testing.T) {
 }
 
 func TestBackupAndVaultPathCommands(t *testing.T) {
-	runtimeDir, _ := servertest.Start(t)
+	vaultPath := filepath.Join(t.TempDir(), "work.vault")
+	runtimeDir, _ := servertest.StartAt(t, vaultPath)
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	t.Setenv("HOME", t.TempDir())
-	vaultPath := filepath.Join(t.TempDir(), "work.vault")
-	t.Setenv("SHIELD_VAULT_PATH", vaultPath)
+	// The CLI must not be able to redirect the daemon.
+	ignored := filepath.Join(t.TempDir(), "ignored.vault")
+	t.Setenv("SHIELD_VAULT_PATH", ignored)
 
 	secret := "1234567"
 	stubPIN(t, &secret)
@@ -227,7 +229,7 @@ func TestBackupAndVaultPathCommands(t *testing.T) {
 	out := mustRun(t, "backup", "create")
 	name := strings.TrimSpace(strings.TrimPrefix(out, "Backup created: "))
 	if out := mustRun(t, "backup", "list"); !strings.Contains(out, name) || !strings.Contains(out, "manual") ||
-		!strings.Contains(out, vaultPath+".backups") {
+		!strings.Contains(out, filepath.Join(filepath.Dir(vaultPath), ".snapshots")) {
 		t.Fatalf("list: %s", out)
 	}
 	if out := mustRun(t, "backup", "restore", "--force", name); !strings.Contains(out, "Vault restored") {
@@ -237,10 +239,9 @@ func TestBackupAndVaultPathCommands(t *testing.T) {
 	wantError(t, err, "vault is locked")
 	_, err = run(t, "", "backup", "restore", "-f", "missing")
 	wantError(t, err, "backup not found")
-
-	t.Setenv("SHIELD_VAULT_PATH", "")
-	_, err = run(t, "", "unlock")
-	wantError(t, err, "run `shield setup` first")
+	if _, err := os.Stat(ignored); !os.IsNotExist(err) {
+		t.Fatalf("the CLI selected a vault: %v", err)
+	}
 }
 
 func TestCommandsReportMissingDaemon(t *testing.T) {

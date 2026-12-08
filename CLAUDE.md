@@ -21,7 +21,7 @@ go test ./internal/migrations -run TestResetPreservesVaultAndKeyShareBackups -v 
 
 ### Running the daemon locally
 
-The daemon (`shieldd`) must be running for almost every CLI command. The vault is `SHIELD_VAULT_PATH`, else `vault.storage_dir`, else under `XDG_DATA_HOME`. Config files written by earlier releases set `storage_dir`, so set `SHIELD_VAULT_PATH` to keep a dev run off the real vault. The socket is `$XDG_RUNTIME_DIR/shield/shield.sock`, and the config is always `~/.config/shield/config.toml` (`XDG_CONFIG_HOME` is ignored).
+The daemon (`shieldd`) must be running for almost every CLI command. The vault is the daemon's `SHIELD_VAULT_PATH`, else `vault.storage_dir`, else under `XDG_DATA_HOME`. Config files written by earlier releases set `storage_dir`, so set `SHIELD_VAULT_PATH` on the dev daemon to keep it off the real vault. The socket is `$XDG_RUNTIME_DIR/shield/shield.sock`, and the config is always `~/.config/shield/config.toml` (`XDG_CONFIG_HOME` is ignored).
 
 - A dev daemon removes and takes over the socket of an installed one (`shield.service`).
 - Changing the XDG paths isolates the vault file but **not** the Secret Service: test vaults leave `key-a/<vault id>` items in the real keyring. For an isolated keyring, run the daemon under `dbus-run-session` with `gnome-keyring-daemon --unlock --components=secrets` and a temporary `HOME`.
@@ -32,9 +32,9 @@ Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (
 
 Contracts live in `proto/shield/v1/`, one file per service: `HealthService` (ping), `VaultService` (inspect, initialize, reset, unlock, lock), `BackupService` (create, list, restore), `EntryService` (server entries, no secrets) and `CredentialService` (the only one returning private keys). Generated code in `internal/gen/` is committed; never edit it by hand. Incompatible contract changes go in a new `v2` package.
 
-The daemon keeps one `Session` per vault file (`server.Registry`), chosen by the `shield-vault-path-bin` request metadata that the CLI fills from `SHIELD_VAULT_PATH`.
+The daemon serves a single vault through one `server.Session`. Only the daemon chooses its path: the CLI must not read `SHIELD_VAULT_PATH` or send a location, and asks `InspectVault` when it needs the path.
 
-An operation that touches vault data spans three places: the `.proto` file, a method in `internal/server/*_service.go`, and a cobra command in `internal/cli`. The exception is `shield verify`, which reads the vault file directly without the daemon.
+An operation that touches vault data spans three places: the `.proto` file, a method in `internal/server/*_service.go`, and a cobra command in `internal/cli`. The exception is `shield verify`, which asks the daemon for the path and then reads the file directly.
 
 Handlers report failures as gRPC status codes (`NotFound`, `AlreadyExists`, `FailedPrecondition` for a locked or externally changed vault, `Unauthenticated` for a wrong PIN or key); the CLI's `readableErrors` interceptor shows only the message. Handlers that read or write entries take `Session.mu`, call `requireUnlocked()`, and copy key bytes into replies because auto-lock wipes the originals.
 

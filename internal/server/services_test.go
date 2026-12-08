@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dias-andre/shield/internal/core"
 	shieldv1 "github.com/dias-andre/shield/internal/gen/shield/v1"
 	"github.com/dias-andre/shield/internal/server/servertest"
 	"google.golang.org/grpc"
@@ -273,37 +272,23 @@ func TestBackupsThroughTheService(t *testing.T) {
 	}
 }
 
-func TestEachVaultPathHasItsOwnSession(t *testing.T) {
+func TestClientCannotChooseTheVault(t *testing.T) {
 	c, _ := dial(t)
 	ctx := context.Background()
-	otherPath := filepath.Join(t.TempDir(), "nested", "work.vault")
-	other := metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, otherPath)
+	served := must(c.vault.InspectVault(ctx, &shieldv1.InspectVaultRequest{}))(t).GetVaultPath()
 
-	_, err := c.vault.InspectVault(metadata.AppendToOutgoingContext(ctx, core.VaultPathMetadata, "relative"), &shieldv1.InspectVaultRequest{})
-	wantCode(t, err, codes.InvalidArgument)
+	// the metadata an earlier build of the CLI used to select a vault
+	otherPath := filepath.Join(t.TempDir(), "work.vault")
+	other := metadata.AppendToOutgoingContext(ctx, "shield-vault-path-bin", otherPath)
 
-	must(c.vault.InitializeVault(ctx, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
-	must(c.vault.InitializeVault(other, &shieldv1.InitializeVaultRequest{Pin: pin("another long PIN")}))(t)
-	must(c.entries.CreateEntry(other, keyEntry("work", []byte("key"))))(t)
-	if got := names(t, ctx, c); len(got) != 0 {
-		t.Fatalf("default vault sees the other one: %v", got)
+	must(c.vault.InitializeVault(other, &shieldv1.InitializeVaultRequest{Pin: pin(testPIN)}))(t)
+	if info := must(c.vault.InspectVault(other, &shieldv1.InspectVaultRequest{}))(t); info.GetVaultPath() != served {
+		t.Fatalf("path %q, want %q", info.GetVaultPath(), served)
 	}
-	if info := must(c.vault.InspectVault(other, &shieldv1.InspectVaultRequest{}))(t); info.GetVaultPath() != otherPath {
-		t.Fatalf("path %q", info.GetVaultPath())
+	if _, err := os.Stat(served); err != nil {
+		t.Fatalf("the daemon's vault was not created: %v", err)
 	}
-	if dir := must(c.backups.ListBackups(other, &shieldv1.ListBackupsRequest{}))(t).GetDirectory(); dir != otherPath+".backups" {
-		t.Fatalf("backup directory %q", dir)
-	}
-
-	// locking one vault leaves the other open; locking without a path locks all
-	must(c.vault.LockVault(other, &shieldv1.LockVaultRequest{}))(t)
-	names(t, ctx, c)
-	_, err = c.entries.ListEntries(other, &shieldv1.ListEntriesRequest{})
-	wantCode(t, err, codes.FailedPrecondition)
-	must(c.vault.UnlockVault(other, &shieldv1.UnlockVaultRequest{Pin: pin("another long PIN")}))(t)
-	must(c.vault.LockVault(ctx, &shieldv1.LockVaultRequest{}))(t)
-	for _, vault := range []context.Context{ctx, other} {
-		_, err = c.entries.ListEntries(vault, &shieldv1.ListEntriesRequest{})
-		wantCode(t, err, codes.FailedPrecondition)
+	if _, err := os.Stat(otherPath); !os.IsNotExist(err) {
+		t.Fatalf("a client created a vault of its choosing: %v", err)
 	}
 }

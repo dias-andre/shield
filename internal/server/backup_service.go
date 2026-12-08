@@ -15,7 +15,7 @@ import (
 
 type backupService struct {
 	shieldv1.UnimplementedBackupServiceServer
-	vaults *Registry
+	session *Session
 }
 
 func backupToProto(b unlock.Backup) *shieldv1.Backup {
@@ -41,10 +41,7 @@ func backupError(err error) error {
 }
 
 func (b *backupService) CreateBackup(ctx context.Context, _ *shieldv1.CreateBackupRequest) (*shieldv1.CreateBackupResponse, error) {
-	s, err := b.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := b.session
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	created, err := s.manager.CreateBackup()
@@ -55,10 +52,7 @@ func (b *backupService) CreateBackup(ctx context.Context, _ *shieldv1.CreateBack
 }
 
 func (b *backupService) ListBackups(ctx context.Context, _ *shieldv1.ListBackupsRequest) (*shieldv1.ListBackupsResponse, error) {
-	s, err := b.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := b.session
 	all, err := s.manager.Backups()
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
@@ -75,10 +69,7 @@ func (b *backupService) RestoreBackup(ctx context.Context, req *shieldv1.Restore
 	if len(req.GetPin()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
 	}
-	s, err := b.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := b.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous, err := s.manager.Restore(req.GetName(), req.GetPin())

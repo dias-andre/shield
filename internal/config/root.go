@@ -74,8 +74,8 @@ func DefaultConfig() (*Config, error) {
 	}, nil
 }
 
-// VaultPath is the vault used when a client selects none: SHIELD_VAULT_PATH,
-// then vault.storage_dir, then the XDG data directory.
+// VaultPath is the vault the daemon serves: SHIELD_VAULT_PATH, then
+// vault.storage_dir, then the XDG data directory. Only the daemon may call it.
 func (c *Config) VaultPath() (string, error) {
 	configured := os.Getenv(core.EnvVaultPath)
 	if configured == "" {
@@ -94,13 +94,9 @@ func (c *Config) VaultPath() (string, error) {
 	return path, nil
 }
 
-// BackupDir keeps the backups of the default vault in backup.dir. Any other vault
-// keeps them beside itself.
-func (c *Config) BackupDir(vaultPath string, isDefault bool) (string, error) {
-	switch {
-	case !isDefault:
-		return vaultPath + ".backups", nil
-	case c.Backup.Dir != "":
+// BackupDir is backup.dir, or a directory beside the vault.
+func (c *Config) BackupDir(vaultPath string) (string, error) {
+	if c.Backup.Dir != "" {
 		return utils.ExpandPath(c.Backup.Dir)
 	}
 	return filepath.Join(filepath.Dir(vaultPath), ".snapshots"), nil

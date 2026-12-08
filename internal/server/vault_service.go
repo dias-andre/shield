@@ -14,7 +14,7 @@ import (
 
 type vaultService struct {
 	shieldv1.UnimplementedVaultServiceServer
-	vaults *Registry
+	session *Session
 }
 
 var compatibilityToProto = map[services.VaultCompatibility]shieldv1.VaultCompatibility{
@@ -43,10 +43,7 @@ func keyStatusToProto(k unlock.KeyStatus) *shieldv1.KeyStatus {
 }
 
 func (v *vaultService) InspectVault(ctx context.Context, _ *shieldv1.InspectVaultRequest) (*shieldv1.InspectVaultResponse, error) {
-	s, err := v.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := v.session
 	inspection, err := s.manager.Inspect()
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
@@ -89,15 +86,8 @@ func (v *vaultService) UnlockVault(ctx context.Context, req *shieldv1.UnlockVaul
 	return &shieldv1.UnlockVaultResponse{BackupPath: result.BackupPath, UnlockMode: modeToProto[result.Open.Mode]}, nil
 }
 
-func (v *vaultService) LockVault(ctx context.Context, _ *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
-	if selected(ctx) == "" {
-		v.vaults.LockAll()
-		return &shieldv1.LockVaultResponse{}, nil
-	}
-	s, err := v.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (v *vaultService) LockVault(_ context.Context, _ *shieldv1.LockVaultRequest) (*shieldv1.LockVaultResponse, error) {
+	s := v.session
 	s.LockVault()
 	return &shieldv1.LockVaultResponse{}, nil
 }
@@ -108,10 +98,7 @@ func (v *vaultService) ExportVault(ctx context.Context, req *shieldv1.ExportVaul
 	if len(req.GetPin()) == 0 || len(req.GetExportPin()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "PIN cannot be empty")
 	}
-	s, err := v.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := v.session
 	// Exporting reads the vault file and changes nothing, so it can run while
 	// the vault is locked or unlocked; a read lock keeps writes out meanwhile.
 	s.mu.RLock()
@@ -139,10 +126,7 @@ func (v *vaultService) open(ctx context.Context, pin []byte, requested shieldv1.
 	if !known {
 		return nil, status.Error(codes.InvalidArgument, "unknown unlock mode")
 	}
-	s, err := v.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := v.session
 	result, err := s.openWith(func() (*unlock.Result, error) { return operation(s.manager, pin, mode) })
 	switch {
 	case errors.Is(err, services.ErrDecryptionFailed):

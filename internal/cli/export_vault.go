@@ -23,8 +23,8 @@ By default the copy is re-encrypted so that it opens with a PIN alone, with no
 key from this machine's keyring. You are asked for the PIN of this vault and for
 a new PIN for the copy (at least 15 characters, because it is then the only
 protection). This vault is left unchanged, and the copy is a separate vault.
-To use it elsewhere, copy it to that machine's vault path (SHIELD_VAULT_PATH, or
-the default shown by 'shield setup') and run 'shield unlock'.
+To use it elsewhere, copy it to the vault path of that machine's daemon (shown by
+'shield setup') and run 'shield unlock'.
 
 --raw copies the encrypted file as it is, without asking for a PIN. A vault in
 keyring mode cannot be opened from that copy without this machine's keyring key.

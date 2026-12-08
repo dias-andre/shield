@@ -12,7 +12,7 @@ import (
 
 type entryService struct {
 	shieldv1.UnimplementedEntryServiceServer
-	vaults *Registry
+	session *Session
 }
 
 var authMethodToProto = map[core.AuthMethod]shieldv1.AuthMethod{
@@ -36,10 +36,7 @@ func errEntryNotFound(name string) error {
 }
 
 func (e *entryService) ListEntries(ctx context.Context, _ *shieldv1.ListEntriesRequest) (*shieldv1.ListEntriesResponse, error) {
-	s, err := e.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := e.session
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -53,10 +50,7 @@ func (e *entryService) ListEntries(ctx context.Context, _ *shieldv1.ListEntriesR
 }
 
 func (e *entryService) GetEntry(ctx context.Context, req *shieldv1.GetEntryRequest) (*shieldv1.GetEntryResponse, error) {
-	s, err := e.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := e.session
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -77,10 +71,7 @@ func (e *entryService) CreateEntry(ctx context.Context, req *shieldv1.CreateEntr
 		return nil, status.Error(codes.InvalidArgument, "unknown authentication method")
 	}
 
-	s, err := e.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := e.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireUnlocked(); err != nil {
@@ -114,10 +105,7 @@ func (e *entryService) CreateEntry(ctx context.Context, req *shieldv1.CreateEntr
 
 func (e *entryService) RemoveEntry(ctx context.Context, req *shieldv1.RemoveEntryRequest) (*shieldv1.RemoveEntryResponse, error) {
 	name := req.GetName()
-	s, err := e.vaults.session(ctx)
-	if err != nil {
-		return nil, err
-	}
+	s := e.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireUnlocked(); err != nil {
