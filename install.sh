@@ -126,7 +126,7 @@ tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR/unpacked"
 }
 # Releases from before the daemon existed ship only the CLI.
 HAS_DAEMON=0
-[ -f "$TMP_DIR/unpacked/shldd" ] && HAS_DAEMON=1
+[ -f "$TMP_DIR/unpacked/shieldd" ] && HAS_DAEMON=1
 if [ "$HAS_DAEMON" = 1 ] && [ "$START_SERVICE" = 1 ]; then
     command -v systemctl >/dev/null 2>&1 || {
         echo "systemctl is required to enable the user service; use --no-start to skip." >&2
@@ -136,7 +136,7 @@ fi
 install -m 0755 "$TMP_DIR/unpacked/shield" "$BIN_DIR/shield"
 
 if [ "$HAS_DAEMON" = 1 ]; then
-    install -m 0755 "$TMP_DIR/unpacked/shldd" "$BIN_DIR/shldd"
+    install -m 0755 "$TMP_DIR/unpacked/shieldd" "$BIN_DIR/shieldd"
 
     echo "Installing the systemd user unit..."
     mkdir -p "$SYSTEMD_DIR"
@@ -145,7 +145,7 @@ if [ "$HAS_DAEMON" = 1 ]; then
         exit 1
     }
     awk -v bindir="$BIN_DIR" '
-        /^ExecStart=@SHIELD_BIN_DIR@\/shldd$/ { print "ExecStart=" bindir "/shldd"; next }
+        /^ExecStart=@SHIELD_BIN_DIR@\/shieldd$/ { print "ExecStart=" bindir "/shieldd"; next }
         { print }
     ' \
         "$TMP_DIR/shield.service" > "$TMP_DIR/shield.service.installed"

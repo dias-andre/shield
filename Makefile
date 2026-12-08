@@ -1,5 +1,5 @@
 BINARY_NAME=shield
-DAEMON_NAME=shldd
+DAEMON_NAME=shieldd
 VERSION=0.2.0
 LDFLAGS=-ldflags="-s -w"
 
