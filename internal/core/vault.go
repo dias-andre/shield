@@ -18,13 +18,21 @@ type SSHEntry struct {
 	PrivateKey []byte     `json:"private_key,omitempty"`
 }
 
+// CurrentSchemaVersion is the version of the JSON document sealed inside the
+// vault file. It is independent of the file format version: the file format says
+// how the document is protected, the schema says what it contains. Read and
+// write documents only through package schema, which upgrades older versions.
+const CurrentSchemaVersion = 1
+
 type Vault struct {
-	Entries map[string]SSHEntry `json:"entries"`
+	SchemaVersion int                 `json:"schema_version"`
+	Entries       map[string]SSHEntry `json:"entries"`
 }
 
 func NewVault() Vault {
 	return Vault{
-		Entries: make(map[string]SSHEntry),
+		SchemaVersion: CurrentSchemaVersion,
+		Entries:       make(map[string]SSHEntry),
 	}
 }
 

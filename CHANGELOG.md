@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
   selectable encryption suites, including a hybrid with ML-KEM-1024.
 
+- The JSON inside the vault now carries a `schema_version`. Vaults written
+  without it are read as the legacy schema and are upgraded the next time they
+  are saved; a vault from a newer schema is refused instead of being rewritten.
+
 ### Fixed
 
 - Resetting no longer replaces the key of an existing vault or writes it to disk.

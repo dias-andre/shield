@@ -2,11 +2,11 @@ package services
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/dias-andre/shield/internal/core"
+	"github.com/dias-andre/shield/internal/schema"
 	"github.com/dias-andre/shield/internal/vaultcrypto"
 	"github.com/dias-andre/shield/internal/vaultfile"
 )
@@ -87,12 +87,12 @@ func (s *VaultService) OpenCurrent(pin, keyShare []byte) (*OpenVault, error) {
 		return nil, errors.Join(ErrDecryptionFailed, err)
 	}
 	defer clear(plaintext)
-	vault := core.NewVault()
-	if err := json.Unmarshal(plaintext, &vault); err != nil {
+	vault, err := schema.Decode(plaintext)
+	if err != nil {
 		clear(key)
 		return nil, err
 	}
-	return &OpenVault{Vault: &vault, Mode: header.Mode, key: key, header: header, digest: sha256.Sum256(data)}, nil
+	return &OpenVault{Vault: vault, Mode: header.Mode, key: key, header: header, digest: sha256.Sum256(data)}, nil
 }
 
 // WriteCurrent atomically replaces the vault file with vault in format 0.5. The
@@ -142,7 +142,7 @@ func (s *VaultService) Save(opened *OpenVault) error {
 }
 
 func (s *VaultService) encode(opened *OpenVault) ([]byte, error) {
-	plaintext, err := json.Marshal(opened.Vault)
+	plaintext, err := schema.Encode(opened.Vault)
 	if err != nil {
 		return nil, err
 	}
