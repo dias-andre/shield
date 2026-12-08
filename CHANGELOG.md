@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shield backup create|list|restore`, with an automatic backup before every
+  change.
+- `SHIELD_VAULT_PATH` to select the vault file.
+- Minimum length for new PINs: 8 characters, or 15 when the PIN is the only
+  protection.
 - Unlock modes `pin` and `keyring`, chosen with `SHIELD_UNLOCK_MODE` or
   `unlock.mode` in `config.toml`.
 - Vault format 0.5.0 with an authenticated header, stored Argon2id parameters and
@@ -24,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** new vaults use format 0.5.0, which older releases cannot read.
-  Format 0.4.0 vaults keep working unchanged.
+- **Breaking:** `shield unlock` migrates older vaults to format 0.5.0, which
+  older releases cannot read. The old file is kept as a backup.
+- `vault.storage_dir` and `backup.dir` in `config.toml` are now honoured.
 
 - **Breaking:** the CLI and daemon now communicate through gRPC instead of
   `net/rpc`. Upgrade both binaries together and restart the daemon.

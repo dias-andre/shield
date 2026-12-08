@@ -156,6 +156,44 @@ suite = "mlkem1024-aes256gcm"  # or "aes256gcm"
 
 Restart the daemon after editing the file.
 
+### PIN length
+
+New PINs need at least 8 characters in `keyring` mode and 15 in `pin` mode. Any
+characters are accepted. Vaults that already have a shorter PIN still open.
+
+## Choosing the vault file
+
+`SHIELD_VAULT_PATH` selects another vault. Each one is unlocked on its own;
+`shield lock` without the variable locks all of them.
+
+```bash
+SHIELD_VAULT_PATH=~/vaults/work.vault shield setup
+SHIELD_VAULT_PATH=~/vaults/work.vault shield ls
+```
+
+Without it the daemon uses its own `SHIELD_VAULT_PATH`, then `vault.storage_dir`
+in `config.toml`, then `$XDG_DATA_HOME/shield/keys.vault`.
+
+## Backups and migrations
+
+Backups are copies of the encrypted file. Shield makes one before every change to
+the entries, keeping the last `backup.max_keep` (10), and one before a migration,
+mode change, reset or restore, which are never deleted automatically.
+
+```bash
+shield backup create
+shield backup list
+shield backup restore <name>   # asks for the backup's PIN, then run `shield unlock`
+```
+
+The default vault keeps them in `backup.dir` and any other vault in
+`<vault file>.backups/`. A backup in `keyring` mode needs its key in your keyring:
+copying the files alone to another machine is not enough. Removed entries remain
+in older backups until those are deleted.
+
+Vaults written by earlier releases are migrated by `shield unlock`, which keeps
+their protection (PIN only, or PIN and keyring) and a copy of the old file.
+
 ## Development
 
 The gRPC contracts are in `proto/shield/v1/`. After changing them, regenerate the
