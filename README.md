@@ -311,3 +311,8 @@ machine.
 
 Contributions, issues, and feature requests are welcome! Feel free to check the issues
 page.
+
+Contributions must be made in the developer's own name, not in the name of a
+coding agent. You are welcome to use one, but you are the author of what you
+submit: commit as yourself, without `Co-Authored-By` trailers or other
+attribution to the agent.
