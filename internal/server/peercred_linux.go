@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -10,29 +11,9 @@ import (
 )
 
 func isAuthorized(conn net.Conn) bool {
-	unixConn, ok := conn.(*net.UnixConn)
-	if !ok {
-		slog.Warn("rejected connection: not a Unix domain socket")
-		return false
-	}
-	rawConn, err := unixConn.SyscallConn()
-	if err != nil {
-		slog.Warn("rejected connection: failed to get syscall handle", "error", err)
-		return false
-	}
-
-	var ucred *syscall.Ucred
-	var syscallErr error
-
-	err = rawConn.Control(func(fd uintptr) {
-		ucred, syscallErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	})
+	ucred, err := peerCredentials(conn)
 	if err != nil {
 		slog.Warn("rejected connection: failed to read peer credentials", "error", err)
-		return false
-	}
-	if syscallErr != nil {
-		slog.Warn("rejected connection: nil credentials from kernel", "error", syscallErr)
 		return false
 	}
 	myUID := uint32(os.Getuid())
@@ -40,6 +21,34 @@ func isAuthorized(conn net.Conn) bool {
 		slog.Warn("rejected connection: UID mismatch", "client_uid", ucred.Uid, "daemon_uid", myUID)
 		return false
 	}
-
 	return true
+}
+
+// peerPID returns the process that opened a Unix socket connection.
+func peerPID(conn net.Conn) (int, bool) {
+	ucred, err := peerCredentials(conn)
+	if err != nil {
+		return 0, false
+	}
+	return int(ucred.Pid), true
+}
+
+func peerCredentials(conn net.Conn) (*syscall.Ucred, error) {
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		return nil, errors.New("not a Unix domain socket")
+	}
+	rawConn, err := unixConn.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var ucred *syscall.Ucred
+	var syscallErr error
+	err = rawConn.Control(func(fd uintptr) {
+		ucred, syscallErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ucred, syscallErr
 }

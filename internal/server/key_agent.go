@@ -27,8 +27,9 @@ type keyAgent struct {
 }
 
 // startKeyAgent serves key in a new private directory next to the daemon socket.
-// As for that socket, only the user running the daemon can connect.
-func startKeyAgent(key any, comment string) (*keyAgent, error) {
+// Only the process owner and the processes it starts, such as ssh, can connect:
+// the socket path is no secret, since it shows up in the arguments of ssh.
+func startKeyAgent(key any, comment string, owner int) (*keyAgent, error) {
 	keyring := agent.NewKeyring()
 	if err := keyring.Add(agent.AddedKey{PrivateKey: key, Comment: comment}); err != nil {
 		return nil, err
@@ -42,7 +43,17 @@ func startKeyAgent(key any, comment string) (*keyAgent, error) {
 		return nil, err
 	}
 	socketPath := filepath.Join(dir, "agent.sock")
-	listener, err := Listen(socketPath)
+	listener, err := listen(socketPath, func(conn net.Conn) bool {
+		if !isAuthorized(conn) {
+			return false
+		}
+		pid, ok := peerPID(conn)
+		if !ok || !descendsFrom(pid, owner) {
+			slog.Warn("rejected connection to ssh agent: unrelated process", "pid", pid, "owner_pid", owner)
+			return false
+		}
+		return true
+	})
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err

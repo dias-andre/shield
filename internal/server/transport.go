@@ -62,6 +62,11 @@ func hideLocations(session *Session) func(method string, err error) error {
 // Listen creates the daemon's Unix socket, replacing a stale one. The returned
 // listener only accepts connections from the user running the daemon.
 func Listen(socketPath string) (net.Listener, error) {
+	return listen(socketPath, isAuthorized)
+}
+
+// listen is Listen with a different rule for which connections are accepted.
+func listen(socketPath string, authorize func(net.Conn) bool) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
 		return nil, fmt.Errorf("prepare socket directory: %w", err)
 	}
@@ -76,7 +81,7 @@ func Listen(socketPath string) (net.Listener, error) {
 		_ = listener.Close()
 		return nil, fmt.Errorf("set socket permissions: %w", err)
 	}
-	return &authorizedListener{Listener: listener, authorize: isAuthorized}, nil
+	return &authorizedListener{Listener: listener, authorize: authorize}, nil
 }
 
 // authorizedListener drops connections rejected by authorize before gRPC sees them.
@@ -92,6 +97,9 @@ func (l *authorizedListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		if l.authorize(conn) {
+			if pid, ok := peerPID(conn); ok {
+				return peerConn{Conn: conn, pid: pid}, nil
+			}
 			return conn, nil
 		}
 		if err := conn.Close(); err != nil {

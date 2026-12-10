@@ -172,6 +172,7 @@ shield ssh aws-prod
 
 The daemon serves the key to `ssh` through a temporary agent of its own, which
 holds only that key and is closed when the session ends or the vault is locked.
+Only that `shield` command and the processes it starts can use it.
 Your own `ssh-agent` is not needed and is left untouched.
 
 `shield connect` is the former name of this command. It still works, but is
