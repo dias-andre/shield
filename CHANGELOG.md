@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Connecting no longer removes every key from your `ssh-agent`. The daemon now
+  serves the key through a temporary agent that holds only that key, so the
+  private key never reaches the CLI and a running `ssh-agent` is not required.
+  Adds the `OpenAgent` RPC.
 - `install.sh` can install releases that predate the daemon (such as `0.1.0`):
   it installs only the CLI instead of failing.
 - Resetting no longer replaces the key of an existing vault or writes it to disk.

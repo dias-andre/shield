@@ -32,6 +32,7 @@ type daemonClient struct {
 	entries     shieldv1.EntryServiceClient
 	credentials shieldv1.CredentialServiceClient
 	backups     shieldv1.BackupServiceClient
+	agents      shieldv1.AgentServiceClient
 }
 
 var rootCmd = &cobra.Command{
@@ -64,6 +65,7 @@ func connectDaemon() error {
 		entries:     shieldv1.NewEntryServiceClient(conn),
 		credentials: shieldv1.NewCredentialServiceClient(conn),
 		backups:     shieldv1.NewBackupServiceClient(conn),
+		agents:      shieldv1.NewAgentServiceClient(conn),
 	}
 	return nil
 }

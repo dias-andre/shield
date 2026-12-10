@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +12,7 @@ import (
 
 	"github.com/dias-andre/shield/internal/core"
 	"github.com/dias-andre/shield/internal/server/servertest"
+	"golang.org/x/crypto/ssh"
 )
 
 // run executes a command and returns everything it wrote to stdout.
@@ -85,24 +89,59 @@ func stubMode(t *testing.T) {
 	t.Cleanup(func() { chooseMode = original })
 }
 
-// fakeSSH puts stand-ins for ssh and ssh-add on PATH that record their calls.
+// fakeSSH puts a stand-in for ssh on PATH that records its arguments, the agent
+// socket it was given and whether that socket was up.
 func fakeSSH(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")
-	scripts := map[string]string{
-		"ssh":     "#!/bin/sh\necho \"ssh $*\" >> \"$FAKE_SSH_LOG\"\n",
-		"ssh-add": "#!/bin/sh\necho \"ssh-add $*\" >> \"$FAKE_SSH_LOG\"\nif [ \"$1\" = - ]; then cat >> \"$FAKE_SSH_LOG\"; fi\n",
-	}
-	for name, body := range scripts {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	script := "#!/bin/sh\necho \"ssh $*\" >> \"$FAKE_SSH_LOG\"\n" +
+		"[ -S \"$SSH_AUTH_SOCK\" ] && echo \"agent $SSH_AUTH_SOCK\" >> \"$FAKE_SSH_LOG\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_SSH_LOG", log)
-	t.Setenv("SSH_AUTH_SOCK", filepath.Join(dir, "agent.sock"))
+	// The user's own agent, which must not be used.
+	t.Setenv("SSH_AUTH_SOCK", filepath.Join(dir, "user-agent.sock"))
 	return log
+}
+
+// wantSSHCalls checks that ssh ran count times, each with its own agent that is
+// gone afterwards.
+func wantSSHCalls(t *testing.T, log string, count int) {
+	t.Helper()
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+	if len(lines) != 2*count {
+		t.Fatalf("unexpected ssh calls:\n%s", calls)
+	}
+	for i := 0; i < len(lines); i += 2 {
+		socket, found := strings.CutPrefix(lines[i+1], "agent ")
+		if !found || lines[i] != "ssh -p 2222 -o IdentityAgent="+socket+" ubuntu@example.test" {
+			t.Fatalf("unexpected ssh calls:\n%s", calls)
+		}
+		if _, err := os.Stat(socket); !os.IsNotExist(err) {
+			t.Fatalf("agent socket left behind: %v", err)
+		}
+	}
+}
+
+// testKey returns an unprotected private key in OpenSSH format.
+func testKey(t *testing.T) string {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(private, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(block))
 }
 
 func TestCommandsAgainstDaemon(t *testing.T) {
@@ -113,7 +152,7 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	sshLog := fakeSSH(t)
 
 	keyPath := filepath.Join(t.TempDir(), "id")
-	const key = "fake private key\n"
+	key := testKey(t)
 	if err := os.WriteFile(keyPath, []byte(key), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -147,14 +186,7 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	wantError(t, err, "server 'missing' not found")
 
 	mustRun(t, "ssh", "prod")
-	calls, err := os.ReadFile(sshLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "ssh-add -\n" + key + "ssh -p 2222 ubuntu@example.test\nssh-add -D\n"
-	if string(calls) != want {
-		t.Fatalf("unexpected ssh calls:\n%s", calls)
-	}
+	wantSSHCalls(t, sshLog, 1)
 	_, err = run(t, "", "ssh", "missing")
 	wantError(t, err, "server 'missing' not found")
 
@@ -162,9 +194,7 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	if out := mustRun(t, "connect", "prod"); !strings.Contains(out, `use "shield ssh <name>" instead`) {
 		t.Fatalf("no deprecation warning: %s", out)
 	}
-	if calls, err = os.ReadFile(sshLog); err != nil || string(calls) != want+want {
-		t.Fatalf("unexpected ssh calls from connect: %v\n%s", err, calls)
-	}
+	wantSSHCalls(t, sshLog, 2)
 	if out := mustRun(t, "help"); strings.Contains(out, "connect ") {
 		t.Fatalf("deprecated command listed in help: %s", out)
 	}

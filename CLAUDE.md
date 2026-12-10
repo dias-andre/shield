@@ -30,7 +30,7 @@ The daemon (`shieldd`) must be running for almost every CLI command. The vault i
 
 Two binaries: `cmd/shield` (CLI, commands in `internal/cli`) and `cmd/shieldd` (daemon). They talk gRPC over a Unix socket without TLS; access control is the socket's `0600` mode plus a peer UID check (`SO_PEERCRED`) in the listener (`internal/server/transport.go`).
 
-Contracts live in `proto/shield/v1/`, one file per service: `HealthService` (ping), `VaultService` (inspect, initialize, reset, unlock, lock), `BackupService` (create, list, restore), `EntryService` (server entries, no secrets) and `CredentialService` (the only one returning private keys). Generated code in `internal/gen/` is committed; never edit it by hand. Incompatible contract changes go in a new `v2` package.
+Contracts live in `proto/shield/v1/`, one file per service: `HealthService` (ping), `VaultService` (inspect, initialize, reset, unlock, lock), `BackupService` (create, list, restore), `EntryService` (server entries, no secrets), `CredentialService` (the only one returning private keys) and `AgentService` (ssh agents). Generated code in `internal/gen/` is committed; never edit it by hand. Incompatible contract changes go in a new `v2` package.
 
 The daemon serves a single vault through one `server.Session`. Only the daemon chooses its path: the CLI must not read `SHIELD_VAULT_PATH` or send a location. Vault paths and format versions never go to clients: replies say only that a backup was kept, anything that reads the file (`VerifyVault`, raw export) runs in the daemon, and the `hideLocations` interceptor replaces error messages that name a vault or backup directory. Log such details with `slog.Debug`, shown only by daemons built with `-tags debug` (as `build.sh` does).
 
@@ -41,6 +41,8 @@ Handlers report failures as gRPC status codes (`NotFound`, `AlreadyExists`, `Fai
 Tests for the services and CLI commands use `internal/server/servertest`, which serves a temporary vault on a real socket with `keystore/keystoretest`, so they never touch the Secret Service.
 
 Layering is ports and adapters: interfaces in `internal/core/ports.go`, implementations in `internal/adapters`, orchestration in `internal/services`. Reading the version header is an optional interface (`SupportRawVault`) that `VaultService` type-asserts on the storage port.
+
+`shield ssh` never receives the private key. `AgentService.OpenAgent` makes the daemon serve an ssh agent holding only that key, on a socket in a new `agent-*` directory next to its own, and the CLI points `ssh` at it. The agent lives as long as the gRPC stream (so a killed CLI closes it) and locking, auto-lock, reset, restore and shutdown close all of them. The user's own ssh agent is never touched.
 
 `shield export entries` (`internal/cli/export_entries.go`) uses only existing RPCs (`ListEntries`, `GetCredentials`), so it adds no contract. Key files are named from the entry name reduced to `[A-Za-z0-9._-]` and opened with `O_EXCL`, and ssh-config values are checked against an allow-list: entry names come from the user and must never reach a path or an ssh option unfiltered.
 
@@ -72,4 +74,3 @@ Releases are signed with `scripts/release.sh` (SSH signature over `sha256sums.tx
 Check these before relying on the related behavior:
 
 - `vault_load_mode`, `keyring_timeout_seconds` and `backup.thread_limit` in the config file are not used.
-- `shield ssh` runs `ssh-add -D` afterwards, removing every key in the user's agent.

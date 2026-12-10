@@ -23,6 +23,8 @@ type Session struct {
 
 	// open is nil while the vault is locked.
 	open *services.OpenVault
+	// agents are the ssh agents currently holding a key of the vault.
+	agents map[*keyAgent]struct{}
 
 	path         string
 	vaultService *services.VaultService
@@ -75,6 +77,7 @@ func (s *Session) replaceWith(operation func() (*unlock.Result, error)) (*unlock
 	if err != nil {
 		return nil, err
 	}
+	s.closeAgents()
 	result.Open.Close()
 	return result, nil
 }
@@ -110,14 +113,32 @@ func (s *Session) expire(generation uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if generation == s.generation {
+		s.closeAgents()
 		s.close()
 	}
 }
 
+// LockVault wipes the unlocked vault and closes every ssh agent.
 func (s *Session) LockVault() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeAgents()
 	s.close()
+}
+
+// closeAgents drops the keys held by ssh agents. The caller holds mu.
+func (s *Session) closeAgents() {
+	for keys := range s.agents {
+		keys.close()
+	}
+	clear(s.agents)
+}
+
+func (s *Session) closeAgent(keys *keyAgent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys.close()
+	delete(s.agents, keys)
 }
 
 func (s *Session) requireUnlocked() error {

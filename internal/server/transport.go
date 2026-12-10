@@ -18,7 +18,23 @@ import (
 
 // NewGRPCServer returns a gRPC server with every shield service backed by session.
 func NewGRPCServer(session *Session) *grpc.Server {
-	srv := grpc.NewServer(grpc.UnaryInterceptor(hideLocations(session)))
+	hide := hideLocations(session)
+	srv := grpc.NewServer(
+		grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+			reply, err := handler(ctx, req)
+			if err != nil {
+				return nil, hide(info.FullMethod, err)
+			}
+			return reply, nil
+		}),
+		grpc.StreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			if err := handler(srv, stream); err != nil {
+				return hide(info.FullMethod, err)
+			}
+			return nil
+		}),
+	)
+	shieldv1.RegisterAgentServiceServer(srv, &agentService{session: session})
 	shieldv1.RegisterHealthServiceServer(srv, &healthService{})
 	shieldv1.RegisterVaultServiceServer(srv, &vaultService{session: session})
 	shieldv1.RegisterEntryServiceServer(srv, &entryService{session: session})
@@ -29,21 +45,17 @@ func NewGRPCServer(session *Session) *grpc.Server {
 
 // hideLocations keeps the paths of the daemon out of what clients are told:
 // system errors name the file they failed on.
-func hideLocations(session *Session) grpc.UnaryServerInterceptor {
+func hideLocations(session *Session) func(method string, err error) error {
 	private := []string{filepath.Dir(session.path), session.manager.BackupDir()}
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		reply, err := handler(ctx, req)
-		if err == nil {
-			return reply, nil
-		}
+	return func(method string, err error) error {
 		failure := status.Convert(err)
 		for _, dir := range private {
 			if strings.Contains(failure.Message(), dir) {
-				slog.Warn("request failed", "method", info.FullMethod, "error", failure.Message())
-				return nil, status.Error(failure.Code(), "the daemon could not access the vault files; see its logs")
+				slog.Warn("request failed", "method", method, "error", failure.Message())
+				return status.Error(failure.Code(), "the daemon could not access the vault files; see its logs")
 			}
 		}
-		return nil, err
+		return err
 	}
 }
 

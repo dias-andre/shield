@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package shield.v1;
+
+import "shield/v1/entry.proto";
+
+option go_package = "github.com/dias-andre/shield/internal/gen/shield/v1;shieldv1";
+
+// AgentService serves keys through the ssh-agent protocol, so private keys do
+// not leave the daemon.
+service AgentService {
+  // OpenAgent starts an agent holding only the key of one entry and replies once
+  // with its socket. The agent lives as long as the call: the client closes its
+  // side of the stream when done, and a client that dies closes it too. Locking
+  // the vault also closes it.
+  //
+  // Fails with UNAUTHENTICATED if the key needs a passphrase and the request has
+  // none, or a wrong one.
+  rpc OpenAgent(stream OpenAgentRequest) returns (stream OpenAgentResponse);
+}
+
+message OpenAgentRequest {
+  string name = 1;
+  bytes passphrase = 2;
+}
+
+message OpenAgentResponse {
+  Entry entry = 1;
+  AuthMethod auth_method = 2;
+  // Empty if the entry does not authenticate with a key.
+  string socket_path = 3;
+}

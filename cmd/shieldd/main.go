@@ -72,6 +72,8 @@ func main() {
 	}
 
 	slog.Info("shutting down")
+	// Closes the ssh agents, which also ends the calls keeping them open.
+	session.LockVault()
 	done := make(chan struct{})
 	go func() {
 		grpcServer.GracefulStop()
