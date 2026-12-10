@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shield setup` leaves the vault locked; run `shield unlock` to confirm the PIN.
 - **Breaking:** vault commands now need the `shieldd` daemon running.
 - The Arch Linux package also installs the daemon and its systemd user unit.
-- Building from source requires Go 1.26 or newer.
+- Building from source requires Go 1.26.12 or newer.
 
 ### Removed
 
