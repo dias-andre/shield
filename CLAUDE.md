@@ -17,7 +17,7 @@ go test ./...
 go test ./internal/migrations -run TestResetPreservesVaultAndKeyShareBackups -v   # single test
 ```
 
-`setup-ssh.sh` starts a throwaway SSH server on port 2222 for trying `shield connect`. It needs podman and a `localhost/ssh-server:latest` image, which this repo does not provide.
+`setup-ssh.sh` starts a throwaway SSH server on port 2222 for trying `shield ssh`. It needs podman and a `localhost/ssh-server:latest` image, which this repo does not provide.
 
 ### Running the daemon locally
 
@@ -72,4 +72,4 @@ Releases are signed with `scripts/release.sh` (SSH signature over `sha256sums.tx
 Check these before relying on the related behavior:
 
 - `vault_load_mode`, `keyring_timeout_seconds` and `backup.thread_limit` in the config file are not used.
-- `shield connect` runs `ssh-add -D` afterwards, removing every key in the user's agent.
+- `shield ssh` runs `ssh-add -D` afterwards, removing every key in the user's agent.

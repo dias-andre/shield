@@ -167,8 +167,11 @@ shield add server aws-prod ubuntu 10.0.0.5 ~/Downloads/ubuntu.pem
 Connect with your server:
 
 ```bash
-shield connect aws-prod
+shield ssh aws-prod
 ```
+
+`shield connect` is the former name of this command. It still works, but is
+deprecated.
 
 ## Unlocking the vault
 

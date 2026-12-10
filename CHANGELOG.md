@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** vault commands now need the `shieldd` daemon running.
 - The Arch Linux package also installs the daemon and its systemd user unit.
 - Building from source requires Go 1.26.12 or newer.
+- `shield connect <name>` is now `shield ssh <name>`.
+
+### Deprecated
+
+- `shield connect`: it still works, but prints a warning and is no longer listed
+  in the help. Use `shield ssh`.
 
 ### Removed
 

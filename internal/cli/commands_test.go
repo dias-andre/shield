@@ -146,7 +146,7 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	_, err = run(t, "", "show-key", "missing")
 	wantError(t, err, "server 'missing' not found")
 
-	mustRun(t, "connect", "prod")
+	mustRun(t, "ssh", "prod")
 	calls, err := os.ReadFile(sshLog)
 	if err != nil {
 		t.Fatal(err)
@@ -155,8 +155,19 @@ func TestCommandsAgainstDaemon(t *testing.T) {
 	if string(calls) != want {
 		t.Fatalf("unexpected ssh calls:\n%s", calls)
 	}
-	_, err = run(t, "", "connect", "missing")
+	_, err = run(t, "", "ssh", "missing")
 	wantError(t, err, "server 'missing' not found")
+
+	// The legacy name still connects, but says what replaced it.
+	if out := mustRun(t, "connect", "prod"); !strings.Contains(out, `use "shield ssh <name>" instead`) {
+		t.Fatalf("no deprecation warning: %s", out)
+	}
+	if calls, err = os.ReadFile(sshLog); err != nil || string(calls) != want+want {
+		t.Fatalf("unexpected ssh calls from connect: %v\n%s", err, calls)
+	}
+	if out := mustRun(t, "help"); strings.Contains(out, "connect ") {
+		t.Fatalf("deprecated command listed in help: %s", out)
+	}
 
 	mustRun(t, "lock")
 	_, err = run(t, "", "ls")
