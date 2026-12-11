@@ -342,6 +342,12 @@ keyring mode will not open from that copy without this machine's keyring key.
 The gRPC contracts are in `proto/shield/v1/`. After changing them, regenerate the
 Go code with `make proto` (requires `protoc`). Run the tests with `make test`.
 
+### Documentation policy
+
+New features are described in `CHANGELOG.md` under `[Unreleased]` as they land.
+This README is updated only after a release, from what the changelog lists for
+that version, so that it never describes something that is not yet published.
+
 ## Roadmap
 
 Shield is actively evolving. Here is what is planned for the future:

@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with an SSH key; `scripts/verify-release.sh` checks a release, optionally
   against an expected fingerprint or a GitHub account. `signing/allowed_signers`
   lists the trusted keys.
+- `shield scp` copies files using the key of a saved server (`name:path`), and
+  `shield ssh-exec NAME COMMAND...` runs any command, such as `rsync`, with the same
+  temporary agent. No new RPC: both use `OpenAgent`.
 - `install.sh --list-versions`, and a clear error when the requested version is
   not published.
 - `shield export entries` writes the servers as JSON or an ssh config without

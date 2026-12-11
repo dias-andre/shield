@@ -9,7 +9,7 @@ FROM docker.io/library/alpine:3.22
 ARG SSH_USER=sshuser
 ARG SSH_PASSWORD=shieldpassword
 
-RUN apk add --no-cache openssh-server \
+RUN apk add --no-cache openssh-server openssh-sftp-server \
     && adduser -D -s /bin/sh "$SSH_USER" \
     && echo "$SSH_USER:$SSH_PASSWORD" | chpasswd \
     && mkdir -p /home/$SSH_USER/.ssh \
