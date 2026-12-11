@@ -225,6 +225,28 @@ Your own `ssh-agent` is not needed and is left untouched.
 `shield connect` is the former name of this command. It still works, but is
 deprecated.
 
+### Copying files
+
+`shield scp` takes the same arguments as `scp`. Write a saved server as
+`name:path`; it is replaced by `user@host:path` and the port is passed along:
+
+```bash
+shield scp ./app.tar.gz aws-prod:/tmp/
+shield scp aws-prod:/var/log/app.log .
+shield scp -r ./site aws-prod:~/
+```
+
+For any other tool that runs ssh (`rsync`, `git`, `sftp`), `shield exec` runs a
+command with the same temporary agent, with `SSH_AUTH_SOCK` pointing at it:
+
+```bash
+shield exec aws-prod rsync -av ./site/ ubuntu@10.0.0.5:/srv/site/
+```
+
+The key never reaches these commands, only the agent. It accepts just the
+command and the processes it starts, and is closed when the command ends.
+Copies between two saved servers are not supported.
+
 ## Unlocking the vault
 
 | Mode | Needed to open the vault | Notes |
