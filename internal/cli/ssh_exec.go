@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var execCmd = &cobra.Command{
-	Use:   "exec <name> <command> [args...]",
+var sshExecCmd = &cobra.Command{
+	Use:   "ssh-exec <name> <command> [args...]",
 	Short: "Run a command with the key of a saved server available to ssh",
 	Long: `Run a command with the key of a saved server available to ssh.
 
@@ -20,16 +20,16 @@ The daemon serves the key through a temporary ssh agent, and SSH_AUTH_SOCK
 points the command at it. Nothing else changes: the command must still name the
 server itself, for example:
 
-  shield exec prod rsync -av ./site/ deploy@example.com:/srv/site/
-  shield exec prod git push
+  shield ssh-exec prod rsync -av ./site/ deploy@example.com:/srv/site/
+  shield ssh-exec prod git push
 
 The private key never reaches this process. The agent accepts only the command
 and the processes it starts, and is closed when the command ends.`,
 	Args: cobra.MinimumNArgs(2),
-	RunE: runExec,
+	RunE: runSSHExec,
 }
 
-func runExec(cmd *cobra.Command, args []string) error {
+func runSSHExec(cmd *cobra.Command, args []string) error {
 	if err := connectDaemon(); err != nil {
 		return err
 	}
@@ -70,6 +70,6 @@ func withoutEnv(env []string, name string) []string {
 
 func init() {
 	// Flags after the server name belong to the command, not to shield.
-	execCmd.Flags().SetInterspersed(false)
-	rootCmd.AddCommand(execCmd)
+	sshExecCmd.Flags().SetInterspersed(false)
+	rootCmd.AddCommand(sshExecCmd)
 }

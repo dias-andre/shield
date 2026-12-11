@@ -88,7 +88,7 @@ func fakeTools(t *testing.T) string {
 	return log
 }
 
-func TestScpAndExecUseAnAgentOfTheDaemon(t *testing.T) {
+func TestScpAndSSHExecUseAnAgentOfTheDaemon(t *testing.T) {
 	runtimeDir, _ := servertest.Start(t)
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	pin := "correct horse battery"
@@ -104,7 +104,7 @@ func TestScpAndExecUseAnAgentOfTheDaemon(t *testing.T) {
 	mustRun(t, "add", "server", "prod", "ubuntu", "example.test:2222", keyPath)
 
 	mustRun(t, "scp", "-r", "./site", "prod:/srv/")
-	mustRun(t, "exec", "prod", "rsync", "-av", "./site/", "ubuntu@example.test:/srv/")
+	mustRun(t, "ssh-exec", "prod", "rsync", "-av", "./site/", "ubuntu@example.test:/srv/")
 
 	calls, err := os.ReadFile(log)
 	if err != nil {
@@ -133,6 +133,6 @@ func TestScpAndExecUseAnAgentOfTheDaemon(t *testing.T) {
 
 	_, err = run(t, "", "scp", "./a", "./b")
 	wantError(t, err, "no saved server")
-	_, err = run(t, "", "exec", "missing", "rsync")
+	_, err = run(t, "", "ssh-exec", "missing", "rsync")
 	wantError(t, err, "server 'missing' not found")
 }
