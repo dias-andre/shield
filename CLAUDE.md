@@ -17,7 +17,7 @@ go test ./...
 go test ./internal/migrations -run TestResetPreservesVaultAndKeyShareBackups -v   # single test
 ```
 
-`setup-ssh.sh` starts a throwaway SSH server on port 2222 for trying `shield ssh`. It needs podman and a `localhost/ssh-server:latest` image, which this repo does not provide.
+`setup-ssh.sh` starts a throwaway SSH server on port 2222 for trying `shield ssh`. It needs podman and a `localhost/ssh-server:latest` image: build it from `testing/ssh-server/Dockerfile` (`podman build -t localhost/ssh-server testing/ssh-server`), which also accepts password login (`sshuser` / `shieldpassword`).
 
 ### Running the daemon locally
 
