@@ -289,7 +289,6 @@ and run `shield unlock`.
 
 `--raw` copies the encrypted file as it is, without asking for a PIN. A vault in
 keyring mode will not open from that copy without this machine's keyring key.
->>>>>>> origin/claude/export-vault
 
 ## Development
 
