@@ -27,12 +27,34 @@ I believe Shield is a strong candidate for enhancing your daily workflow.
 
 ## Installation
 
-### Linux (user install)
+Pick one method. Arch Linux users should prefer the package; everyone else can use
+the install script, a pre-built binary or a source build. If you did not install
+through an Arch package manager, see [Verifying a release](#verifying-a-release).
+
+### Arch Linux (pacman, makepkg, AUR helpers)
+
+Arch Linux users can compile and install Shield directly using the provided
+`PKGBUILD`. This ensures the application is tracked by `pacman`. The `PKGBUILD`
+builds from the source archive of the release tag and checks it against the
+SHA-256 in the file, so you do not need the signature steps below.
+
+```bash
+git clone https://github.com/dias-andre/shield.git
+cd shield
+
+makepkg -sic
+
+# The package installs the CLI, the daemon and its systemd user unit
+systemctl --user enable --now shield.service
+```
+
+### Install script (any Linux distribution)
 
 The installer places `shield` and `shieldd` in `~/.local/bin`, installs the
 systemd user unit in `~/.config/systemd/user`, and enables the daemon without
-requiring `sudo`. It downloads a versioned release archive and verifies its
-SHA-256 checksum.
+requiring `sudo`. It downloads a versioned release archive and checks its
+SHA-256 checksum. It does not check the release signature: see
+[Verifying a release](#verifying-a-release).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dias-andre/shield/main/install.sh | sh
@@ -70,46 +92,7 @@ Releases from before the daemon existed (such as `0.1.0`) contain only the
 cannot open a vault that a newer release has saved (see the vault format
 versions in the changelog), so keep a backup before going back.
 
-#### Verifying a release
-
-Releases are built with `scripts/release.sh`, which signs `sha256sums.txt` with
-the maintainer's SSH key (`sha256sums.txt.sig`, namespace `shield-release`).
-After downloading a release into a folder, check it with the script from this
-repository:
-
-```bash
-scripts/verify-release.sh ./downloaded-release
-```
-
-That checks the signature against `signing/allowed_signers` and the archives
-against the signed checksums. Because that file lives in this repository, it
-cannot prove by itself whose key it is. To check that, compare the printed
-fingerprint with one you got from somewhere the repository cannot change, or
-ask the script to look the key up on the maintainer's GitHub account:
-
-```bash
-scripts/verify-release.sh --github dias-andre ./downloaded-release
-scripts/verify-release.sh --fingerprint SHA256:... ./downloaded-release
-```
-
-Maintainers: `scripts/release.sh --help` explains how to register a signing key
-and build a signed release. It never uploads anything.
-
-### Arch Linux (Native Package)
-
-Arch Linux users can compile and install Shield directly using the provided `PKGBUILD`. This ensures the application is tracked by `pacman`.
-
-```bash
-git clone https://github.com/dias-andre/shield.git
-cd shield
-
-makepkg -sic
-
-# The package installs the CLI, the daemon and its systemd user unit
-systemctl --user enable --now shield.service
-```
-
-### Pre-built Binaries
+### Pre-built binaries
 
 Download the latest release from the [Releases](https://github.com/dias-andre/shield/releases) page:
 
@@ -128,7 +111,9 @@ install -m 0755 shield shieldd ~/.local/bin/
 The archive does not include the systemd unit. Use the install script above if
 you want it, or start the daemon by hand with `shieldd`.
 
-### Build from Source
+Verify the download first: see [Verifying a release](#verifying-a-release).
+
+### Build from source
 
 Make sure you have [Go](https://go.dev/) installed:
 
@@ -145,6 +130,65 @@ Shield is split into two binaries: the `shield` CLI and the `shieldd` daemon. Th
 ```bash
 shieldd
 ```
+
+## Verifying a release
+
+This section is for installs that **did not come from an Arch Linux package
+manager** (`pacman`, `paru`, `yay` and the like): the install script and
+pre-built binaries. Packages built from the `PKGBUILD` are covered by its
+checksum and do not need these steps.
+
+Every release is signed. The maintainer signs `sha256sums.txt` with an SSH key
+(namespace `shield-release`), which produces `sha256sums.txt.sig`. Because that
+file lists the SHA-256 of every archive, one signature covers all of them. The
+install script only checks the archive against `sha256sums.txt`, so verify the
+signature yourself when you want to be sure the release is the maintainer's.
+
+### 1. Get the files
+
+Download these assets from the [Releases](https://github.com/dias-andre/shield/releases)
+page into one empty folder:
+
+* the archive for your architecture (`shield_<version>_linux_<arch>.tar.gz`)
+* `sha256sums.txt`
+* `sha256sums.txt.sig`
+
+Then get the verification script and the list of trusted keys from a checkout
+of the same release tag (this needs only `git` and `ssh-keygen`):
+
+```bash
+git clone --branch v0.2.0 https://github.com/dias-andre/shield.git
+```
+
+### 2. Verify
+
+```bash
+shield/scripts/verify-release.sh ./downloaded-release
+```
+
+This checks that the signature comes from a key listed in
+`signing/allowed_signers`, and that the archives match the signed checksums.
+Any mismatch stops with an error: do not use those files.
+
+### 3. Confirm the key is the maintainer's
+
+`signing/allowed_signers` lives in the repository, so on its own it only proves
+that the release matches what the repository says. To prove whose key it is,
+use one of these:
+
+```bash
+# Look the signing key up on the maintainer's GitHub account
+shield/scripts/verify-release.sh --github dias-andre ./downloaded-release
+
+# Or compare with a fingerprint you got from a place the repository cannot change
+shield/scripts/verify-release.sh --fingerprint SHA256:... ./downloaded-release
+```
+
+Without one of them the script ends with a note saying the key itself was not
+proven.
+
+Maintainers: `scripts/release.sh --help` explains how to register a signing key
+and build a signed release. It never uploads anything.
 
 ## Quick Start
 
