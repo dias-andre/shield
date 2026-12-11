@@ -5,3 +5,4 @@
 # This file lives in the repository, so on its own it only proves that a release
 # matches what the repository says. To prove the key is really the maintainer's,
 # verify with --fingerprint or --github (see scripts/verify-release.sh).
+dias-andre namespaces="shield-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO7A2WYwVJKapYTZTgU0gSuWOqRlvv+s610FPeoVkrlC

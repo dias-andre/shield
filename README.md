@@ -118,12 +118,15 @@ Download the latest release from the [Releases](https://github.com/dias-andre/sh
 | Linux    | x86_64       | `shield_0.2.0_linux_amd64.tar.gz` |
 | Linux    | ARM64        | `shield_0.2.0_linux_arm64.tar.gz` |
 
-Extract and install:
+Extract and install the CLI and the daemon:
 
 ```bash
-tar -xzf shield_0.1.0_*.tar.gz
-mv shield ~/.local/bin/
+tar -xzf shield_0.2.0_linux_*.tar.gz
+install -m 0755 shield shieldd ~/.local/bin/
 ```
+
+The archive does not include the systemd unit. Use the install script above if
+you want it, or start the daemon by hand with `shieldd`.
 
 ### Build from Source
 

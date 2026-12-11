@@ -146,6 +146,6 @@ cat <<EOM
 
 Release $VERSION is ready in target/dist and signed. Nothing was uploaded.
 When you are ready to publish it yourself, for example:
-  git tag $VERSION && git push origin $VERSION
-  gh release create $VERSION target/dist/*.tar.gz target/dist/sha256sums.txt target/dist/sha256sums.txt.sig
+  git tag v$VERSION && git push origin v$VERSION
+  gh release create v$VERSION target/dist/*.tar.gz target/dist/sha256sums.txt target/dist/sha256sums.txt.sig
 EOM

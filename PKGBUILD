@@ -11,7 +11,7 @@ depends=('glibc' 'openssh')
 optdepends=('org.freedesktop.secrets: key storage for the default keyring unlock mode')
 makedepends=('go>=1.26')
 install="${pkgname}.install"
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/${pkgver}.tar.gz")
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Fill in with updpkgsums once the tag is published.
 sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
 

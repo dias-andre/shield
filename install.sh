@@ -19,7 +19,8 @@ Usage: install.sh [options]
 
 Options:
   --repo OWNER/REPOSITORY  GitHub repository (default: dias-andre/shield)
-  --version VERSION        Release tag, e.g. 0.1.0 (default: 0.2.0)
+  --version VERSION        Release version, e.g. 0.1.0 (default: 0.2.0). A leading
+                           "v" is optional: tags are tried as vVERSION, then VERSION
   --list-versions          Print the published release tags and exit
   --bin-dir DIR            Binary directory (default: ~/.local/bin)
   --systemd-dir DIR        User unit directory (default: ~/.config/systemd/user)
@@ -51,6 +52,7 @@ case "$REPO" in
     */* ) ;;
     * ) echo "Repository must be OWNER/REPOSITORY: $REPO" >&2; exit 2 ;;
 esac
+VERSION=${VERSION#v}
 case "$VERSION" in
     *[!A-Za-z0-9._-]*|'') echo "Invalid release version: $VERSION" >&2; exit 2 ;;
 esac
@@ -95,8 +97,6 @@ if [ "$START_SERVICE" = 1 ]; then
 fi
 
 ARCHIVE="shield_${VERSION}_linux_${GOARCH}.tar.gz"
-BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
-UNIT_URL="https://raw.githubusercontent.com/${REPO}/${VERSION}/shield.service"
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/shield-install.XXXXXX")
 trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
@@ -106,7 +106,19 @@ missing_release() {
     echo "Run with --list-versions to see the published releases." >&2
     exit 1
 }
-curl --fail --location --silent --show-error "$BASE_URL/$ARCHIVE" -o "$TMP_DIR/$ARCHIVE" || missing_release
+# Releases from 0.2.0 on are tagged vX.Y.Z; older ones (0.1.0) have no "v".
+TAG=""
+for candidate in "v${VERSION}" "${VERSION}"; do
+    if curl --fail --location --silent --show-error \
+        "https://github.com/${REPO}/releases/download/${candidate}/${ARCHIVE}" \
+        -o "$TMP_DIR/$ARCHIVE" 2>/dev/null; then
+        TAG=$candidate
+        break
+    fi
+done
+[ -n "$TAG" ] || missing_release
+BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+UNIT_URL="https://raw.githubusercontent.com/${REPO}/${TAG}/shield.service"
 curl --fail --location --silent --show-error "$BASE_URL/sha256sums.txt" -o "$TMP_DIR/sha256sums.txt" || missing_release
 EXPECTED_SUM=$(awk -v file="$ARCHIVE" '$2 == file { print $1; exit }' "$TMP_DIR/sha256sums.txt")
 if [ -z "$EXPECTED_SUM" ]; then

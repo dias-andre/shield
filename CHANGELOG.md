@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Release tags now use the `v` prefix (`v0.2.0`), as Go modules expect, so that
+  `go install github.com/dias-andre/shield/cmd/shield@latest` resolves releases.
+  Archive names and `VERSION` stay without it. `install.sh` accepts `--version`
+  with or without the `v` and falls back to the bare tag for `0.1.0`; the
+  PKGBUILD fetches the `v` tag.
 - **Breaking:** `shield unlock` migrates older vaults to format 0.5.0, which
   older releases cannot read. The old file is kept as a backup.
 - `vault.storage_dir` and `backup.dir` in `config.toml` are now honoured.
