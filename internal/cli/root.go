@@ -39,7 +39,7 @@ var rootCmd = &cobra.Command{
 	Use:           "shield",
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	Version:       "0.2.0",
+	Version:       "v0.2.0",
 	Short:         "Tool for managing encrypted SSH keys",
 }
 
